@@ -1,0 +1,316 @@
+"""Unit & mock-WebSocket integration tests for Gemini Web Local Bridge."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import os
+import threading
+import time
+from pathlib import Path
+from typing import Any, Dict, List
+
+import pytest
+from fastapi.testclient import TestClient
+
+from bridge import server as srv
+from bridge.gemini_sse import (
+    estimate_tokens,
+    extract_latest_user_turn,
+    parse_img_directives,
+    parse_slash_directive,
+)
+
+# 1x1 valid transparent PNG
+TINY_PNG_B64 = (
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+)
+
+
+def parse_sse_events(raw_text: str) -> List[Dict[str, Any]]:
+    frames: List[Dict[str, Any]] = []
+    for line in raw_text.splitlines():
+        if line.startswith("data: "):
+            frames.append(json.loads(line[6:]))
+    return frames
+
+
+def concat_sse_text(frames: List[Dict[str, Any]]) -> str:
+    out: List[str] = []
+    for f in frames:
+        for cand in f.get("candidates") or []:
+            for part in (cand.get("content") or {}).get("parts") or []:
+                if isinstance(part, dict) and part.get("text"):
+                    out.append(part["text"])
+    return "".join(out)
+
+
+def test_token_estimation_and_directives(tmp_path: Path) -> None:
+    assert estimate_tokens("hello world") >= 2
+    assert estimate_tokens("你好世界") == 6
+
+    img_dir = tmp_path / "dir with spaces"
+    img_dir.mkdir()
+    img1 = img_dir / "shot 1.png"
+    img1.write_bytes(base64.b64decode(TINY_PNG_B64))
+    img2 = tmp_path / "shot2.jpg"
+    img2.write_bytes(b"\xff\xd8\xff\xd9")
+
+    text = f'Describe @img:"{img1}" and @img:{img2} please'
+    cleaned, imgs, errs = parse_img_directives(text)
+    assert not errs
+    assert len(imgs) == 2
+    assert imgs[0]["mimeType"] == "image/png"
+    assert imgs[1]["mimeType"] == "image/jpeg"
+    assert "@img:" not in cleaned
+    assert "Describe" in cleaned and "please" in cleaned
+
+    assert parse_slash_directive("/status").command == "status"
+    assert parse_slash_directive("/search latest python").command == "web"
+    assert parse_slash_directive("/search latest python").arg == "latest python"
+    assert parse_slash_directive("/raw 1+1").command == "raw"
+    assert parse_slash_directive("/handoff continue task").command == "handoff"
+    assert parse_slash_directive("/handoff continue task").arg == "continue task"
+    assert parse_slash_directive("plain message").command is None
+
+
+def test_drop_tools_and_extract_last_user() -> None:
+    body = {
+        "tools": [{"functionDeclarations": [{"name": "shell", "description": "x" * 2000}]}],
+        "systemInstruction": {"parts": [{"text": "Huge system prompt"}]},
+        "contents": [
+            {"role": "user", "parts": [{"text": "earlier message"}]},
+            {"role": "model", "parts": [{"text": "earlier reply"}]},
+            {"role": "user", "parts": [{"text": "latest prompt"}]},
+        ],
+    }
+    parsed = extract_latest_user_turn(body)
+    assert parsed.text == "latest prompt"
+    assert parsed.dropped_bytes > 2000
+
+    # Verify agy CLI <USER_REQUEST> envelope unwrapping
+    agy_wrapped = {
+        "contents": [
+            {
+                "role": "user",
+                "parts": [
+                    {
+                        "text": (
+                            "<USER_REQUEST>\n/status\n</USER_REQUEST>\n"
+                            "<ADDITIONAL_METADATA>\nThe current local time is: 2026-11-28.\n</ADDITIONAL_METADATA>\n"
+                            "<USER_SETTINGS_CHANGE>\nModel Selection changed.\n</USER_SETTINGS_CHANGE>"
+                        )
+                    }
+                ],
+            }
+        ]
+    }
+    parsed_wrapped = extract_latest_user_turn(agy_wrapped)
+    assert parsed_wrapped.text == "/status"
+    assert parsed_wrapped.is_agy_aux_request is False
+    assert parse_slash_directive(parsed_wrapped.text).command == "status"
+
+    # Verify agy CLI internal background title/summary request is detected & short-circuited
+    agy_aux = {
+        "systemInstruction": {"parts": [{"text": "S" * 30000}]},
+        "contents": [
+            {
+                "role": "user",
+                "parts": [{"text": "The following is a conversation to summarize for a short title."}],
+            }
+        ],
+    }
+    parsed_aux = extract_latest_user_turn(agy_aux)
+    assert parsed_aux.is_agy_aux_request is True
+
+
+def test_bridge_api_and_mock_extension_e2e(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Isolate temp dirs for tests so real user media/handoffs/usage logs stay spotless
+    monkeypatch.setattr(srv, "HANDOFFS_DIR", tmp_path / "handoffs")
+    monkeypatch.setattr(srv, "USAGE_LEDGER_PATH", tmp_path / "usage.jsonl")
+    (tmp_path / "handoffs").mkdir()
+    monkeypatch.setattr(srv.state, "media_store", srv.MediaStore(tmp_path / "media"))
+    srv.state.session.reset()
+    srv.state.session.pending_handoff_brief = ""
+    srv.state.official_usage.clear()
+    srv.state.quota_notices.clear()
+    srv.state.extensions.clear()
+
+    token = srv.state.token
+    headers = {"x-goog-api-key": token}
+
+    with TestClient(srv.app) as client:
+        # 1) Auth check
+        r_unauth = client.get("/v1beta/models")
+        assert r_unauth.status_code == 401
+
+        r_models = client.get("/v1beta/models", headers=headers)
+        assert r_models.status_code == 200
+        model_names = [m["name"] for m in r_models.json()["models"]]
+        assert "models/gemini-4-hydrogen-low" in model_names
+
+        # 1.5) agy interactive TUI flash-lite background request is short-circuited without touching extension
+        r_fl = client.post(
+            "/v1beta/models/gemini-3.1-flash-lite-preview:streamGenerateContent?alt=sse",
+            headers=headers,
+            json={"contents": [{"role": "user", "parts": [{"text": "你好"}]}]},
+        )
+        assert r_fl.status_code == 200
+        assert "你好" in concat_sse_text(parse_sse_events(r_fl.text))
+
+        # 2) /status without extension connected
+        r_status = client.post(
+            "/v1beta/models/gemini-4-hydrogen-low:streamGenerateContent?alt=sse",
+            headers=headers,
+            json={"contents": [{"role": "user", "parts": [{"text": "/status"}]}]},
+        )
+        assert r_status.status_code == 200
+        frames = parse_sse_events(r_status.text)
+        txt = concat_sse_text(frames)
+        assert "Gemini Web Bridge Status" in txt
+        assert "DISCONNECTED" in txt
+        assert frames[-1]["candidates"][0]["finishReason"] == "STOP"
+
+        # 3) Connect mock extension WS and run end-to-end flows
+        recorded_commands: List[Dict[str, Any]] = []
+
+        with client.websocket_connect(f"/ws/extension?token={token}&profileId=default") as ws:
+            ws.send_json(
+                {
+                    "type": "HELLO",
+                    "version": "1.3.1-bridge",
+                    "clientId": "mock_ext",
+                    "profileId": "default",
+                    "tabId": 42,
+                    "url": "https://gemini.google.com/app",
+                    "activeModel": "2.5 Pro",
+                    "availableModels": ["2.5 Pro", "2.5 Flash", "Thinking"],
+                    "aaStats": {"todayClicks": 3, "totalClicks": 17},
+                    "editorReady": True,
+                }
+            )
+            # Drain health check
+            assert client.get("/api/health").json()["extension_connected"] is True
+
+            def mock_ext_responder(expected_count: int) -> None:
+                for _ in range(expected_count):
+                    cmd = ws.receive_json()
+                    recorded_commands.append(cmd)
+                    ctype = cmd["type"]
+                    if ctype == "SEND_PROMPT":
+                        tid = cmd["turnId"]
+                        text_in = cmd["text"]
+                        if "Summarize our current session" in text_in:
+                            ws.send_json({"type": "STREAM_DELTA", "turnId": tid, "delta": "Brief: Goal=Test, Verified=OK."})
+                            ws.send_json({"type": "TURN_DONE", "turnId": tid, "finalText": "Brief: Goal=Test, Verified=OK.", "toolCards": 0})
+                        else:
+                            ws.send_json({"type": "TURN_STAGE", "turnId": tid, "stage": "tool_call"})
+                            ws.send_json({"type": "STREAM_DELTA", "turnId": tid, "delta": "Hello "})
+                            ws.send_json({"type": "STREAM_DELTA", "turnId": tid, "delta": "from Gemini Web!"})
+                            if "draw" in text_in.lower():
+                                ws.send_json(
+                                    {
+                                        "type": "OUTPUT_IMAGES",
+                                        "turnId": tid,
+                                        "images": [{"mimeType": "image/png", "dataBase64": TINY_PNG_B64, "alt": "Test Pic"}],
+                                    }
+                                )
+                            ws.send_json({"type": "TURN_DONE", "turnId": tid, "finalText": "Hello from Gemini Web!", "toolCards": 2, "activeModel": "2.5 Pro"})
+                    elif ctype == "NEW_CHAT":
+                        ws.send_json({"type": "NEW_CHAT_DONE", "requestId": cmd["requestId"], "ok": True, "url": "https://gemini.google.com/app"})
+                    elif ctype == "LIST_MODELS":
+                        ws.send_json({"type": "MODELS_LIST", "requestId": cmd["requestId"], "activeModel": "2.5 Pro", "models": ["2.5 Pro", "Thinking", "Flash"]})
+                    elif ctype == "SWITCH_MODEL":
+                        ws.send_json({"type": "MODELS_LIST", "requestId": cmd["requestId"], "switched": True, "activeModel": "Thinking", "models": ["2.5 Pro", "Thinking", "Flash"]})
+                    elif ctype == "FETCH_OFFICIAL_USAGE":
+                        ws.send_json(
+                            {
+                                "type": "OFFICIAL_USAGE",
+                                "requestId": cmd["requestId"],
+                                "currentPct": 18,
+                                "currentReset": "Resets at 4:00 PM",
+                                "weeklyPct": 42,
+                                "weeklyReset": "Resets Mon",
+                                "fetchedAt": "2026-11-28T10:40:00Z",
+                            }
+                        )
+
+            # A) Normal turn with MCP prefix + generated image output + tool_call stage
+            t = threading.Thread(target=mock_ext_responder, args=(1,))
+            t.start()
+            r_turn = client.post(
+                "/v1beta/models/gemini-4-hydrogen-low:streamGenerateContent?alt=sse",
+                headers=headers,
+                json={
+                    "tools": [{"functionDeclarations": [{"name": "unused"}]}],
+                    "contents": [{"role": "user", "parts": [{"text": "draw a cat"}]}],
+                },
+            )
+            t.join(timeout=5)
+            assert r_turn.status_code == 200
+            frames = parse_sse_events(r_turn.text)
+            full_reply = concat_sse_text(frames)
+            assert "invoking MCP tool" in full_reply
+            assert "Hello from Gemini Web!" in full_reply
+            assert "[Generated Image 1](file:///" in full_reply
+            assert frames[-1]["usageMetadata"]["totalTokenCount"] > 0
+            assert recorded_commands[-1]["prefixConfig"]["apply"] is True
+            assert recorded_commands[-1]["prefixConfig"]["app_name"] == "Local Shell Mcp"
+            assert recorded_commands[-1]["prefixConfig"]["chip_query"] == "Local"
+
+            # B) /raw and /web bypass MCP prefix
+            t = threading.Thread(target=mock_ext_responder, args=(2,))
+            t.start()
+            r_raw = client.post(
+                "/v1beta/models/gemini-web:generateContent",
+                headers=headers,
+                json={"contents": [{"role": "user", "parts": [{"text": "/raw 1+1"}]}]},
+            )
+            r_web = client.post(
+                "/v1beta/models/gemini-web:generateContent",
+                headers=headers,
+                json={"contents": [{"role": "user", "parts": [{"text": "/web latest local-shell-mcp"}]}]},
+            )
+            t.join(timeout=5)
+            assert r_raw.status_code == 200
+            assert r_web.status_code == 200
+            assert recorded_commands[-2]["prefixConfig"]["apply"] is False
+            assert recorded_commands[-1]["prefixConfig"]["apply"] is False
+            assert "Google Search" in recorded_commands[-1]["text"]
+
+            # C) /model list & switch + /usage official sync
+            t = threading.Thread(target=mock_ext_responder, args=(3,))
+            t.start()
+            r_m1 = client.post("/v1beta/models/gemini-web:generateContent", headers=headers, json={"contents": [{"role": "user", "parts": [{"text": "/model"}]}]})
+            r_m2 = client.post("/v1beta/models/gemini-web:generateContent", headers=headers, json={"contents": [{"role": "user", "parts": [{"text": "/model Thinking"}]}]})
+            r_u = client.post("/v1beta/models/gemini-web:generateContent", headers=headers, json={"contents": [{"role": "user", "parts": [{"text": "/usage"}]}]})
+            t.join(timeout=5)
+            assert "2.5 Pro" in r_m1.json()["candidates"][0]["content"]["parts"][0]["text"]
+            assert "Thinking" in r_m2.json()["candidates"][0]["content"]["parts"][0]["text"]
+            usage_txt = r_u.json()["candidates"][0]["content"]["parts"][0]["text"]
+            assert "18% used" in usage_txt and "42% used" in usage_txt
+
+            # D) /handoff saves file, opens NEW_CHAT, resets counters, and seeds next turn
+            t = threading.Thread(target=mock_ext_responder, args=(3,))
+            t.start()
+            r_ho = client.post(
+                "/v1beta/models/gemini-web:streamGenerateContent?alt=sse",
+                headers=headers,
+                json={"contents": [{"role": "user", "parts": [{"text": "/handoff"}]}]},
+            )
+            ho_txt = concat_sse_text(parse_sse_events(r_ho.text))
+            assert "Session Handoff Complete" in ho_txt
+            assert srv.state.session.turn_count == 0
+            assert len(list((tmp_path / "handoffs").glob("*.md"))) == 1
+
+            # Next turn should automatically carry [Session Handoff Brief]
+            r_next = client.post(
+                "/v1beta/models/gemini-web:generateContent",
+                headers=headers,
+                json={"contents": [{"role": "user", "parts": [{"text": "continue work"}]}]},
+            )
+            t.join(timeout=5)
+            assert r_next.status_code == 200
+            assert "[Session Handoff Brief]" in recorded_commands[-1]["text"]
+            assert "Brief: Goal=Test, Verified=OK." in recorded_commands[-1]["text"]

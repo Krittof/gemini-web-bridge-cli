@@ -1,0 +1,199 @@
+<p align="right">
+  <a href="README.md">English</a> | <strong>简体中文</strong>
+</p>
+
+# Gemini Web Bridge CLI
+
+> 把你的 **Gemini 网页端订阅**（`https://gemini.google.com/app`）变成现代化、零 API 额外计费的本地终端 CLI —— 原生支持 **Task 自主任务模式**、**思考轨迹查看**、**One-Dark 语法高亮流式输出**、**彻底隐身的后台浏览器**、**多账号隔离切换** 与 **可插拔任意 MCP 工具**（如 `local-shell-mcp`）。
+
+---
+
+## 原创与版权声明（无版权风险）
+
+- **100% 原创开源实现**：独立 TUI 客户端（`bridge/cli.py`）、本地 FastAPI 桥接服务（`bridge/server.py`）、SSE/Markdown 解析器（`bridge/gemini_sse.py`）、伴生控制面板（`bridge/static/`）及 MV3 扩展桥接脚本（`bridge-ws.js`、`bridge-dom.js`）均基于通用开源生态（`FastAPI`、`uvicorn`、`httpx`、`rich`、`prompt_toolkit`、`Pygments`）从零原创编写。
+- **零闭源依赖**：不包含、不逆向、不分发也不依赖任何第三方闭源 CLI 二进制文件或私有 SDK。
+- **MIT 开源协议**：遵循宽松的 [MIT License](LICENSE)，可自由使用、二次开发、分享与商用。*（注：“Gemini”与“Google”为 Google LLC 商标，本项目为独立社区开源的本地桥接工具。）*
+
+---
+
+## 核心优势：榨干网页端额度 × 现代化 CLI 体验
+
+| 核心优势 | 你将获得什么 |
+| --- | --- |
+| **充分利用网页端订阅额度** | 直接在终端里使用已有的 Google AI Pro / Ultra 网页订阅额度（当前滑动窗口 + 每周限额），**零 API Token 额外计费**；官方 `Usage limits` 每 5 分钟后台静默同步，实时显示在 CLI 底部状态栏。 |
+| **保留网页端全部独占能力** | 完整继承普通 API Key 往往缺失或需额外付费的网页端能力：**Task 自主多步任务模式**、**思考深度切换**（`Low` / `Medium` / `High`）、**原生 Google Search 联网引用**（`/web`）、**原生态图片上传与生图自动落盘**（`@img:` & `media/`）、以及 **Gemini 网页端 MCP Connectors**。 |
+| **丝滑的本地终端体验** | 零闪烁逐字流式输出、**One-Dark 24-bit 代码块真彩色高亮**、输入 `/` 即刻弹出的指令补全菜单、内置 **`?` 新手速查提示框**、生成期间依然常驻的深色底边栏、`Ctrl+T` 多轮思维轨迹查看层、`F2` 轨迹显示模式切换、以及 **`Ctrl+C` 真打断网页生成**。 |
+| **彻底隐身的后台浏览器** | Windows 下通过 `WS_EX_TOOLWINDOW` 将专用浏览器离屏隐藏——**桌面、任务栏、Alt+Tab 全部隐身**，同时保持非最小化状态，**完全不触发 Chromium 后台降频卡顿**；需要时输 `/browser` 秒唤出，关闭 CLI（`/exit` 或点右上角 `X`）自动关闭全部进程。 |
+| **完全目录自包含、零污染** | 虚拟环境、账号目录、随机 Token、日志与图片全部隔离在项目文件夹内，绝不修改你日常使用的 Chrome / Edge 配置或系统环境。 |
+
+---
+
+## AI Agent 一句话部署（推荐）
+
+如果你正在使用任意编程 Agent（**Claude Code**、**Codex**、**Cursor**、**Antigravity** 等），直接把下面这句话发给它即可自动完成拉取、安装与验证：
+
+> ```text
+> 请把 https://github.com/Krittof/gemini-web-bridge-cli.git 克隆到我指定的目录，运行 .\Install.ps1 -CreateDesktopShortcut 完成环境安装，执行 pytest 验证通过后启动 .\一键启动-Gemini网页CLI.cmd，并一步步引导我完成首次 Google 登录与 edge://extensions 加载 extension/ 目录。
+> ```
+
+---
+
+## 各界面展示
+
+### 1. 独立 TUI CLI 主界面
+彩色像素徽标、`Task` 默认模式、折叠单行思考摘要、One-Dark 语法高亮代码块，以及生成过程中也常驻不隐藏的深色底栏（实时显示官方剩余额度、上下文占用、当前模型与模式）：
+
+![CLI 主界面](docs/images/cli-main.svg)
+
+### 2. 多轮思维轨迹查看层（`Ctrl+T`）
+基于 VT100 备用屏的零复制查看层——按 `Ctrl+T` 展开当前或历史任意一轮的完整思考步骤（`←` / `→` 自由翻轮），按 `Esc` / `Ctrl+T` 返回原聊天界面，**绝不复制记录、绝不跳视角**：
+
+![Ctrl+T 思维轨迹查看层](docs/images/trace-overlay.svg)
+
+### 3. 按需唤起的伴生小窗控制面板（`/ui`）
+平时完全隐藏，在 CLI 输入 `/ui` 才会弹出——支持多 Google 账号切换、模型/思考深度/Chat↔Task 模式切换、上下文护栏与自动滚存、官方配额与本地账本、MCP 热切换及图片拖拽上传：
+
+<p align="center">
+  <img src="docs/images/companion-panel.svg" alt="伴生小窗控制面板" width="420" />
+</p>
+
+---
+
+## 新手零基础上手指南
+
+### 环境要求
+- **Windows 10 / 11**（自带 PowerShell 5.1+）
+- **Python 3.10+**（已在 Python 3.12 验证）
+- **Microsoft Edge**（Windows 自带，推荐）或 **Google Chrome**
+
+### 第 1 步：一键安装
+```powershell
+git clone https://github.com/Krittof/gemini-web-bridge-cli.git gemini-web-bridge-cli
+cd gemini-web-bridge-cli
+powershell -NoProfile -ExecutionPolicy Bypass -File .\Install.ps1 -CreateDesktopShortcut
+```
+`Install.ps1` 会自动创建本地 `venv`、安装 `requirements.txt` 依赖、从 `config.example.json` 生成 `config.json`，并在桌面创建一键启动快捷方式 `Gemini-Web-CLI.lnk`。
+
+### 第 2 步：首次登录与加载内置扩展（仅需操作一次）
+1. 双击 **`一键启动-Gemini网页CLI.cmd`**（或桌面快捷方式 `Gemini-Web-CLI.lnk`）。
+2. 在 CLI 中输入 **`/browser`** 回车，把后台专用 Edge 窗口显示到桌面。
+3. 在打开的 `https://gemini.google.com/app` 页面登录你的 Google 账号。
+4. 新标签页访问 **`edge://extensions`**（Chrome 则为 `chrome://extensions`）→ 打开 **开发人员模式** → 点击 **加载解压缩的扩展** → 选择仓库内已经打包好的 **`extension`** 目录。*（该目录已将「网页桥接」与「`Always Allow` 自动点击确认」二合一打包，无需额外安装第二个扩展；仅首次加载一次即永久生效。）*
+5. 切回 CLI 再输一次 **`/browser`**，网页窗口会立刻隐身回后台全速待命。
+
+### 第 3 步：立刻开始使用（无需 MCP 即可开箱即用）
+- **零额外配置即可享受全部基础与进阶能力**：默认 `Task` 自主模式、思考深度切换、`/web` 联网带引用、`/history` 切换历史会话、`/handoff` 长会话滚存、`@img:` 本地图片上传、实时官方额度监控。
+- **内置 `?` 提示框 & `/` 补全菜单**：忘了指令时，在 `❯ ` 下直接敲一个 **`?`**（或 `/help`）回车即可弹出新手速查框；敲 **`/`** 会立即弹出最常用的 10 条指令菜单。
+
+```text
+╭─ ? 使用指南 / Quick Guide ───────────────────────────────────────────────────╮
+│ 新手 4 步速览 / Beginner Quick Start                                         │
+│   1. 首次启动输入 /browser 唤出网页 → 登录 Google 并加载 extension/ → 隐藏   │
+│   2. 无需配置 MCP 即可直接对话、Task 模式、/web 联网、@img: 传图、/history   │
+│   3. (可选) 输入 /ui 绑定任意网页端 MCP（推荐单机 local-shell-mcp）          │
+│   4. 快捷键：Ctrl+T 轨迹（←/→ 翻轮） · F2 隐藏 · Ctrl+C 打断 · Alt+Enter 换行│
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+### 第 4 步（可选进阶）：接入 MCP 工具，让 Gemini 直接读写本机文件与执行命令
+如果你想让它像 Claude Code / Cursor CLI 一样真正操作本地代码与终端，直接看下方 **[连接 MCP 工具（默认推荐备选：单机不组网 `local-shell-mcp`）](#mcp-setup)** —— 推荐用 `local-shell-mcp`（LSM）作为开箱首选，但完全不锁定它，随时可换成 GitHub MCP 或任意其他网页端 MCP 工具。
+
+---
+
+## 核心功能指令与快捷键速查
+
+| 指令 / 快捷键 | 分类 | 功能说明 |
+| --- | --- | --- |
+| **`?`** / **`/help`** | 帮助 | 弹出新手 4 步速览提示框与全部指令说明表 |
+| **`/history`**（或 `/resume`） | 会话 | 列出网页端最近 25 条历史会话；`/history 2` 或 `/resume <关键词>` 切换并续接历史对话 |
+| **`/new`** | 会话 | 在网页端新建空白对话并清零上下文计数 |
+| **`/handoff`** | 会话 | 自动总结压缩当前长会话 → 存入 `handoffs/` → 开启新对话并无痛续接上下文 |
+| **`/browser`** | 窗口 | 一键显示或彻底隐藏后台 Edge/Chrome 窗口（支持 `/browser show` / `/browser hide`） |
+| **`/ui`**（或 `/panel`） | 窗口 | 按需唤起中英双语伴生小窗控制面板（`http://127.0.0.1:18765`） |
+| **`/mode task`** / **`/mode chat`** | 模型 | 切换 Gemini 网页端 **Task（自主多步任务）** 与 **Chat（默认对话）** 模式 |
+| **`/think`** | 模型 | 查看或切换思考深度（`/think low`、`/think medium`、`/think high`） |
+| **`/model`** | 模型 | 枚举网页端实时模型列表，或模糊切换（如 `/model Everyday help`、`/model Code`） |
+| **`/usage`** | 额度 | 同步官方 Gemini Web `Usage limits` 百分比与重置时间，并展示本地 5h/今日账本 |
+| **`/web <问题>`** | 工具 | 绕过 MCP，调用原生 Google Search 联网搜索并保留可点击 Markdown 引用链接 |
+| **`/raw <问题>`** | 工具 | 仅本轮跳过 `@MCP` 自动前缀 |
+| **`/mcp <问题>`** | 工具 | 仅本轮强制附加 `@MCP` 工具前缀 |
+| **`@img:<路径>`** | 多模态 | 附加本地 PNG/JPG/WEBP/GIF 图片（路径含空格请加引号：`@img:"D:\a b\1.png"`） |
+| **`Ctrl+T`** | 快捷键 | 打开零复制多轮思考轨迹查看层（`←`/`→` 切换第 1..N 轮，`Esc`/`Ctrl+T` 返回原视角） |
+| **`F2`** | 快捷键 | 一键循环切换思考轨迹显示模式（`单行折叠滚动` → `完全隐藏` → `默认展开`） |
+| **`Ctrl+C`** | 快捷键 | 强行打断当前生成（真实点击网页端 **Stop** 按钮并立刻释放桥接锁） |
+| **`Alt+Enter`** | 快捷键 | 多行输入换行 |
+| **`/exit`** / 点窗口 **`X`** | 退出 | 退出 CLI 并自动关闭本地桥接服务与专用后台浏览器，零进程残留 |
+
+---
+
+## 工作原理与架构
+
+```mermaid
+flowchart LR
+    CLI["独立 TUI CLI\n(bridge/cli.py)\nRich + prompt_toolkit"]
+    UI["伴生小窗 (/ui)\nhttp://127.0.0.1:18765"]
+    SRV["本地 FastAPI 桥接\n(bridge/server.py)\n127.0.0.1:18765 + 随机 Token"]
+    SW["MV3 扩展后台 Worker\n(bridge-ws.js)\nWebSocket + 标签页调度"]
+    DOM["页面脚本\n(bridge-dom.js + Always Allow)\ngemini.google.com/app"]
+    MCP["任意 Gemini 网页端 MCP 工具\n(如 local-shell-mcp / GitHub / 数据库)"]
+
+    CLI <-->|"Gemini v1beta SSE\n(streamGenerateContent)"| SRV
+    UI <-->|"REST + /ws/companion"| SRV
+    SRV <-->|"/ws/extension"| SW
+    SW <-->|"chrome.tabs / runtime"| DOM
+    DOM <-->|"原生 @Chip 触发 + 自动放行"| MCP
+```
+
+---
+
+## 浏览器兼容性说明
+
+| 浏览器 | 支持状态 | 说明 |
+| --- | --- | --- |
+| **Microsoft Edge** | **推荐（默认）** | 开箱体验最佳，默认 `-Browser auto` / `-Browser edge` 优先调用；完美支持 `WS_EX_TOOLWINDOW` 桌面+任务栏双隐身且零降频。 |
+| **Google Chrome** | **兼容支持** | Chrome **137+** 屏蔽了 `--load-extension` 启动参数。使用 `-Browser chrome` 启动后，只需在 CLI 输 `/browser` 唤出窗口，在 `chrome://extensions` 开启 **开发者模式** → **加载已解压的扩展程序** 选一次 `extension/` 目录即可永久生效。 |
+
+---
+
+<a id="mcp-setup"></a>
+## 连接 MCP 工具（不锁定 LSM + 个人单机不组网 LSM 简明部署）
+
+本工具**不锁定任何特定 MCP**，只要能在 Gemini 网页端挂载的 MCP Connector 都能直接使用：
+- **随时热切换**：输入 `/ui` → **MCP 自动前缀控制** → 直接修改 `App 名称` 与 `Chip 搜索词`（如 `GitHub Mcp`），无需重启；
+- **多 MCP 自由混用**：将模式设为 **`手动 (/mcp)`**，平时不自动加前缀，需要哪个工具就直接在问题里打 `@对应工具名 ...`。
+
+### 附：个人单机 `local-shell-mcp`（LSM）不组网部署简述
+
+如果你想让 Gemini 网页端直接操作**你当前这一台本地电脑**的文件和终端，而**不需要买 VPS、不需要多节点组网**：
+
+1. **本机安装 LSM**：在独立 Python 虚拟环境中安装 `local-shell-mcp`（`pip install local-shell-mcp`）。
+2. **本机安全启动**：将 `LOCAL_SHELL_MCP_WORKSPACE_ROOT` 严格限定在你允许操作的工作目录（切勿设为 `C:\` 或用户主目录），开启 Bearer Token 鉴权，仅监听 `127.0.0.1:<端口>`。
+3. **单通道 HTTPS 穿透（无需组网）**：用个人免费隧道把这一个本地端口映射为 HTTPS 地址供 Gemini 网页端访问，例如 **Cloudflare Tunnel**（`cloudflared tunnel --url http://127.0.0.1:<端口>`）或 **Tailscale Funnel** —— **无需 VPS、无需 WireGuard 组网、无需路由器端口转发**。
+4. **在 Gemini 网页端添加 Connector**：把隧道 HTTPS 地址和 Bearer Token 填入 Gemini 网页端的扩展/Connector 设置（例如命名为 `Local Shell Mcp`）。
+5. **开启免手工确认**：在 CLI 输 `/ui` 填入对应的 `App 名称`，模式选 **`仅首轮`**（每个会话只在第一句声明一次 `@工具名`，后续自动延续），扩展内置的 `Always Allow` 会自动帮你点击工具授权卡片，实现全自动编程体验。
+
+> **安全提醒**：连接云端模型前，务必收紧本地 MCP 的工作目录白名单并开启防误删策略。
+
+---
+
+## 多账号切换
+
+每个 Google 账号使用各自独立的 `profiles/<账号ID>/` 浏览器目录，Cookie、登录态、MCP 绑定与额度账本完全隔离：
+- **图形化切换**：CLI 输入 `/ui` → 顶部「账号」栏点 **`+ 新增`**（如 `work`）→ 选中后点 **`切换`**；
+- **命令行切换**：`powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Switch-Profile.ps1 -Profile work -Label "工作号"`。
+
+---
+
+## 隐私与安全防泄漏检查清单
+
+项目 `.gitignore` 已默认拦截所有敏感与运行期文件，推送 GitHub 前运行 `git status` 确认不包含以下目录/文件即可放心开源：
+- `profiles/` *（含 Google 登录 Cookie，**切勿提交**）*
+- `secrets.json` 与 `extension/src/shared/bridge-bootstrap.js` *（本地随机鉴权 Token）*
+- `config.json` *（含个人 MCP 名称与自定义前缀，仓库只提交 `config.example.json`）*
+- `logs/`、`media/`、`handoffs/`、`venv/`、`*.lnk`
+
+---
+
+## 开源协议
+
+基于 [MIT License](LICENSE) 开源，欢迎 Star、Fork 与 PR！

@@ -1,0 +1,197 @@
+<p align="right">
+  <strong>English</strong> | <a href="README.zh-CN.md">简体中文</a>
+</p>
+
+# Gemini Web Bridge CLI
+
+> Turn your **Gemini Web subscription** (`https://gemini.google.com/app`) into a fast, modern, zero-API-cost local terminal CLI — complete with **Task autonomous mode**, **Thinking trajectory viewer**, **One-Dark syntax-highlighted streaming**, **invisible background browser execution**, **multi-account switching**, and **pluggable MCP Connectors** (such as `local-shell-mcp`).
+
+---
+
+## Originality & Clean-Room Copyright Statement
+
+- **100% Original Open-Source CLI**: The standalone terminal interface (`bridge/cli.py`), local FastAPI bridge (`bridge/server.py`), SSE/Markdown engine (`bridge/gemini_sse.py`), Companion web panel (`bridge/static/`), and MV3 bridge scripts (`bridge-ws.js`, `bridge-dom.js`) are written from scratch using standard open-source libraries (`FastAPI`, `uvicorn`, `httpx`, `rich`, `prompt_toolkit`, `Pygments`).
+- **Zero Proprietary Code or Binary Dependencies**: Does **not** bundle, reverse-engineer, redistribute, or depend on any closed-source CLI binaries, icons, or proprietary SDKs.
+- **Permissive MIT License**: Free to use, fork, modify, and redistribute under the [MIT License](LICENSE). *(Note: "Gemini" and "Google" are trademarks of Google LLC; this is an independent community local bridge tool.)*
+
+---
+
+## Why This Exists (Core Advantages)
+
+| Advantage | What You Get |
+| --- | --- |
+| **Maximize Your Gemini Web Quota** | Use your existing Google AI Pro / Ultra web subscription (rolling window + weekly quota) directly in the terminal — **zero per-token API billing**. Official `Usage limits` auto-sync every 5 minutes and stay visible in your CLI bottom status bar. |
+| **Web-Exclusive Capabilities in a CLI** | Keep full access to features standard API keys often lack or charge extra for: **Task autonomous mode**, **Thinking depth** (`Low` / `Medium` / `High`), **native Google Search** with clickable Markdown citations (`/web`), **native image input/output** (`@img:` & auto-captured images), and **Gemini Web MCP Connectors**. |
+| **Modern Terminal UX** | Zero-flicker character-by-character streaming, **One-Dark 24-bit syntax highlighting** for code blocks, `/` interactive autocomplete menu, built-in **`?` quick-guide box**, pinned bottom status bar (stays visible even while streaming), `Ctrl+T` multi-turn Thinking Trajectory viewer, `F2` trace visibility toggle, and **`Ctrl+C` real web Stop interruption**. |
+| **100% Invisible Background Browser** | On Windows, the dedicated browser runs off-screen with `WS_EX_TOOLWINDOW` — hidden from **both** desktop and Taskbar while remaining **100% unthrottled**. Show/hide anytime via `/browser`, and closing the CLI automatically shuts down all bridge and browser processes cleanly. |
+| **Zero Global Side Effects** | Everything lives inside this project directory (`venv/`, `profiles/`, `secrets.json`, `logs/`). Never touches your personal Chrome/Edge profile or global system configs. |
+
+---
+
+## One-Sentence AI Agent Deployment
+
+Already using a coding agent (**Claude Code**, **Codex**, **Cursor**, **Antigravity**, etc.)? Paste this single sentence into your agent:
+
+> ```text
+> Clone https://github.com/Krittof/gemini-web-bridge-cli.git into a folder of my choice, run .\Install.ps1 -CreateDesktopShortcut, verify pytest passes, then launch .\一键启动-Gemini网页CLI.cmd and guide me step-by-step through the one-time Google sign-in and loading the extension/ folder via edge://extensions.
+> ```
+
+---
+
+## Interface Showcase
+
+### 1. Standalone TUI CLI (Main Interface)
+Pixel emblem, live `Task` mode, collapsed rolling Thinking trace, One-Dark true-color code blocks, and a permanently pinned bottom status bar showing official web quota remaining, context meter, model, and mode:
+
+![Gemini Web Bridge CLI Main Interface](docs/images/cli-main.svg)
+
+### 2. Multi-Turn Thinking Trajectory Viewer (`Ctrl+T`)
+Zero-duplication VT100 Alternate Screen overlay — inspect every step of the current or any earlier turn (`←` / `→`) without cluttering or shifting your main chat scrollback:
+
+![Ctrl+T Thinking Trajectory Viewer](docs/images/trace-overlay.svg)
+
+### 3. On-Demand Companion Mini-Window (`/ui`)
+Opened only when you type `/ui` in the CLI — manage multiple Google accounts, switch models/thinking levels/Chat↔Task mode, monitor official usage & context guard, hot-switch MCP Connectors, and drag-and-drop images:
+
+<p align="center">
+  <img src="docs/images/companion-panel.svg" alt="Companion Control Panel" width="420" />
+</p>
+
+---
+
+## Beginner Step-by-Step Guide
+
+### Prerequisites
+- **Windows 10/11** (PowerShell 5.1+)
+- **Python 3.10+** (tested on Python 3.12)
+- **Microsoft Edge** (pre-installed on Windows, recommended) or **Google Chrome**
+
+### Step 1: Install (1 Command)
+```powershell
+git clone https://github.com/Krittof/gemini-web-bridge-cli.git gemini-web-bridge-cli
+cd gemini-web-bridge-cli
+powershell -NoProfile -ExecutionPolicy Bypass -File .\Install.ps1 -CreateDesktopShortcut
+```
+This creates a local `venv`, installs dependencies from `requirements.txt`, copies `config.example.json` → `config.json`, and places a launcher shortcut on your Desktop.
+
+### Step 2: One-Time Login & Extension Setup
+1. Double-click **`一键启动-Gemini网页CLI.cmd`** (or your Desktop shortcut `Gemini-Web-CLI.lnk`).
+2. Inside the CLI, type **`/browser`** and press `Enter` — the dedicated Edge window appears on screen.
+3. Sign into your Google account at `https://gemini.google.com/app`.
+4. Open a new tab to **`edge://extensions`** (or `chrome://extensions`), turn on **Developer Mode**, click **Load unpacked**, and select the bundled **`extension`** folder inside this repository. *(Already bundles both the Gemini Web bridge and `Always Allow` auto-confirmation into one extension — one-time only, persists permanently across restarts.)*
+5. Back in the CLI, type **`/browser`** again to hide the browser silently into the background.
+
+### Step 3: Start Using Immediately (Zero MCP Required)
+- Out of the box (without configuring any MCP tool), you can already chat in **Task** or **Chat** mode, switch models/thinking levels, run `/web` Google Search, attach `@img:` images, switch past chats via `/history`, roll over long sessions via `/handoff`, and view live official quota in the bottom bar.
+- Forget a command? Type **`?`** (or `/help`) at the `❯ ` prompt anytime to pop up the built-in **`? Quick Guide` box**, or type **`/`** to open the top-10 command autocomplete dropdown.
+
+```text
+╭─ ? 使用指南 / Quick Guide ───────────────────────────────────────────────────╮
+│ 新手 4 步速览 / Beginner Quick Start                                         │
+│   1. 首次启动输入 /browser 唤出网页 → 登录 Google 并加载 extension/ → 隐藏   │
+│   2. 无需配置 MCP 即可直接对话、Task 模式、/web 联网、@img: 传图、/history   │
+│   3. (可选) 输入 /ui 绑定任意网页端 MCP（推荐单机 local-shell-mcp）          │
+│   4. 快捷键：Ctrl+T 轨迹（←/→ 翻轮） · F2 隐藏 · Ctrl+C 打断 · Alt+Enter 换行│
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+### Step 4 (Optional Power-Up): Give Gemini Local File & Shell Access via MCP
+Want Gemini Web to read/edit files and run commands on your PC like a full coding agent? Jump directly to **[Connecting MCP Tools (Recommended Default: Single-PC `local-shell-mcp`)](#mcp-setup)** below — `local-shell-mcp` (LSM) is our recommended out-of-the-box option, and you can also swap in any other Gemini Web MCP Connector at any time.
+
+---
+
+## Core Commands & Hotkeys Cheatsheet
+
+| Command / Key | Category | Action |
+| --- | --- | --- |
+| **`?`** / **`/help`** | Help | Open the built-in beginner Quick Guide box & full command table |
+| **`/history`** (or `/resume`) | Sessions | List your 25 most recent Gemini Web chats; `/history 2` or `/resume <keyword>` switches to & continues that chat |
+| **`/new`** | Sessions | Start a fresh blank Gemini Web chat and reset context counters |
+| **`/handoff`** | Sessions | Summarize a long chat → save brief to `handoffs/` → open fresh chat & carry context forward |
+| **`/browser`** | Window | Show or completely hide the background Edge/Chrome window (`/browser show` / `/browser hide`) |
+| **`/ui`** (or `/panel`) | Window | Open the bilingual Companion control panel (`http://127.0.0.1:18765`) on demand |
+| **`/mode task`** / **`/mode chat`** | Model | Switch between Gemini Web **Task** (autonomous multi-step) and **Chat** modes |
+| **`/think`** | Model | View or switch Thinking depth (`/think low`, `/think medium`, `/think high`) |
+| **`/model`** | Model | List available web models or fuzzy-switch (e.g., `/model Everyday help`, `/model Code`) |
+| **`/usage`** | Quota | Sync & display official Gemini Web `Usage limits` (% + reset time) and local ledger |
+| **`/web <query>`** | Tools | Bypass MCP connectors and run native Google Search with Markdown citations |
+| **`/raw <prompt>`** | Tools | Skip MCP auto-prefix for this single turn |
+| **`/mcp <prompt>`** | Tools | Force `@Connector` prefix for this single turn |
+| **`@img:<path>`** | Media | Attach local PNG/JPG/WEBP/GIF image(s) (quote paths with spaces: `@img:"C:\a b\1.png"`) |
+| **`Ctrl+T`** | Hotkey | Open zero-duplication multi-turn Thinking Trajectory viewer (`←`/`→` flip turns, `Esc`/`Ctrl+T` return) |
+| **`F2`** | Hotkey | Cycle Thinking trace display mode (`Collapsed rolling` → `Hidden` → `Always expanded`) |
+| **`Ctrl+C`** | Hotkey | Immediately abort active generation (clicks Gemini Web's real **Stop** button & unlocks bridge) |
+| **`Alt+Enter`** | Hotkey | Insert a newline inside a multi-line prompt |
+| **`/exit`** / Window **`X`** | Lifecycle | Exit CLI and automatically shut down both the bridge daemon and dedicated browser |
+
+---
+
+## How It Works (Architecture)
+
+```mermaid
+flowchart LR
+    CLI["Standalone TUI CLI\n(bridge/cli.py)\nRich + prompt_toolkit"]
+    UI["Companion Panel (/ui)\nhttp://127.0.0.1:18765"]
+    SRV["Local FastAPI Bridge\n(bridge/server.py)\n127.0.0.1:18765 + Bearer Token"]
+    SW["MV3 Extension Worker\n(bridge-ws.js)\nWebSocket + Tab Control"]
+    DOM["Content Script\n(bridge-dom.js + Always Allow)\ngemini.google.com/app"]
+    MCP["Any Gemini Web MCP Connector\n(e.g., local-shell-mcp / GitHub / DB)"]
+
+    CLI <-->|"Gemini v1beta SSE\n(streamGenerateContent)"| SRV
+    UI <-->|"REST + /ws/companion"| SRV
+    SRV <-->|"/ws/extension"| SW
+    SW <-->|"chrome.tabs / runtime"| DOM
+    DOM <-->|"Native @Chip + Auto-Approve"| MCP
+```
+
+---
+
+## Browser Compatibility
+
+| Browser | Status | Notes |
+| --- | --- | --- |
+| **Microsoft Edge** | **Recommended (Default)** | Works smoothly with `-Browser auto` / `-Browser edge`; full Win32 `WS_EX_TOOLWINDOW` off-screen hiding (invisible on desktop & Taskbar, zero background throttling). |
+| **Google Chrome** | **Supported** | Chrome **137+** ignores `--load-extension`. Launch with `-Browser chrome`, run `/browser`, open `chrome://extensions` → **Developer Mode** → **Load unpacked** → `<repo>/extension` once. Chrome persists it permanently inside `profiles/<id>/`. |
+
+---
+
+<a id="mcp-setup"></a>
+## Connecting MCP Tools (Pluggable — Not Locked to LSM)
+
+This bridge is **not locked** to `local-shell-mcp` — it works with **any** MCP Connector registered in your Gemini Web account:
+- Run `/ui` → **MCP Connector Auto-Prefix** to change `App Name` / `Chip Query` live without restarting;
+- Or choose **`Manual (/mcp)`** mode and simply type `@AnyConnectorName ...` in any prompt to mix multiple MCP tools freely.
+
+### Personal, Single-Machine `local-shell-mcp` (LSM) Guide (No Mesh / No VPS)
+
+If you want Gemini Web to read/edit files and run commands on **your own PC only** (without setting up a VPS or multi-node mesh):
+
+1. **Install `local-shell-mcp`** in a dedicated local Python virtualenv (`pip install local-shell-mcp`).
+2. **Scope & lock it down locally**: set `LOCAL_SHELL_MCP_WORKSPACE_ROOT` to a dedicated working folder (never `C:\` or your entire user home) and enable bearer token authentication.
+3. **Expose only that single local port over HTTPS** using a personal tunnel such as **Cloudflare Tunnel** (`cloudflared tunnel --url http://127.0.0.1:<port>`) or **Tailscale Funnel** — **zero VPS servers, zero WireGuard mesh, zero router port-forwarding**.
+4. **Register the Connector in Gemini Web**: add the tunnel HTTPS URL + bearer token in Gemini Web's Connectors settings (e.g., named `Local Shell Mcp`).
+5. **Enable hands-free execution**: open `/ui`, set `App Name` to your Connector name, pick **`First Turn`** (declares `@Connector` once per conversation; Gemini remembers it automatically for follow-ups), and let the built-in `Always Allow` module auto-confirm tool cards.
+
+---
+
+## Multi-Account Switching
+
+Each Google account uses an isolated profile folder (`profiles/<id>/`) with independent cookies, MCP bindings, and usage ledgers:
+- **GUI**: Run `/ui` → click **`+ Add`** (e.g. `work`) → select it → click **`Switch`**.
+- **CLI**: `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Switch-Profile.ps1 -Profile work -Label "Work Account"`.
+
+---
+
+## Privacy & Security Checklist (Before Pushing Forks)
+
+All private/runtime artifacts are blocked by `.gitignore` by default — verify with `git status` before pushing:
+- `profiles/` *(Google login cookies & browser data — **NEVER commit**)*
+- `secrets.json` & `extension/src/shared/bridge-bootstrap.js` *(local random bearer token)*
+- `config.json` *(your personal MCP names, custom prefixes, account labels — commit `config.example.json` only)*
+- `logs/`, `media/`, `handoffs/`, `venv/`, `*.lnk`
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE).
