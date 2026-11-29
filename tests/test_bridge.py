@@ -314,3 +314,118 @@ def test_bridge_api_and_mock_extension_e2e(tmp_path: Path, monkeypatch: pytest.M
             assert r_next.status_code == 200
             assert "[Session Handoff Brief]" in recorded_commands[-1]["text"]
             assert "Brief: Goal=Test, Verified=OK." in recorded_commands[-1]["text"]
+
+
+def test_external_client_context_and_function_response_preserved() -> None:
+    body = {
+        "systemInstruction": {"parts": [{"text": "Workspace is D:/my-app. Always use TypeScript."}]},
+        "contents": [
+            {"role": "user", "parts": [{"text": "Read package.json"}]},
+            {"role": "model", "parts": [{"text": "I checked package.json, React 19 is installed."}]},
+            {
+                "role": "user",
+                "parts": [
+                    {"functionResponse": {"name": "read_file", "response": {"content": "{\"name\":\"demo\"}"}}},
+                    {"text": "Now add a build script."},
+                ],
+            },
+        ],
+    }
+    parsed = extract_latest_user_turn(body)
+    assert "Workspace is D:/my-app" in parsed.system_text
+    assert "React 19 is installed" in parsed.history_text
+    assert parsed.history_turns == 2
+    assert "read_file" in parsed.text
+    assert "Now add a build script." in parsed.text
+
+    # Giant >24KB agy-style systemInstruction is still skipped to avoid bloating Gemini Web
+    giant_body = {
+        "systemInstruction": {"parts": [{"text": "X" * 30000}]},
+        "contents": [{"role": "user", "parts": [{"text": "hi"}]}],
+    }
+    assert extract_latest_user_turn(giant_body).system_text == ""
+
+
+def test_streaming_emits_missing_tail_and_filters_thought_in_non_stream(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(srv, "HANDOFFS_DIR", tmp_path / "handoffs")
+    monkeypatch.setattr(srv, "USAGE_LEDGER_PATH", tmp_path / "usage.jsonl")
+    (tmp_path / "handoffs").mkdir()
+    monkeypatch.setattr(srv.state, "media_store", srv.MediaStore(tmp_path / "media"))
+    srv.state.session.reset()
+    srv.state.session.pending_handoff_brief = ""
+    srv.state.extensions.clear()
+
+    token = srv.state.token
+    headers = {"x-goog-api-key": token}
+    sent_prompts: List[str] = []
+
+    with TestClient(srv.app) as client:
+        with client.websocket_connect(f"/ws/extension?token={token}&profileId=default") as ws:
+            ws.send_json(
+                {
+                    "type": "HELLO",
+                    "version": "1.3.1-bridge",
+                    "clientId": "mock_tail",
+                    "profileId": "default",
+                    "tabId": 99,
+                    "url": "https://gemini.google.com/app",
+                    "activeModel": "Neon",
+                    "editorReady": True,
+                }
+            )
+            assert client.get("/api/health").json()["extension_connected"] is True
+
+            def responder() -> None:
+                for _ in range(2):
+                    cmd = ws.receive_json()
+                    if cmd["type"] != "SEND_PROMPT":
+                        continue
+                    sent_prompts.append(cmd["text"])
+                    tid = cmd["turnId"]
+                    ws.send_json({"type": "THOUGHT_DELTA", "turnId": tid, "delta": "internal thought"})
+                    ws.send_json({"type": "STREAM_DELTA", "turnId": tid, "delta": "Hello "})
+                    # Simulate trailing chars rendered right at TURN_DONE (never sent as STREAM_DELTA)
+                    ws.send_json(
+                        {
+                            "type": "TURN_DONE",
+                            "turnId": tid,
+                            "finalText": "Hello complete tail!",
+                            "toolCards": 0,
+                        }
+                    )
+
+            t = threading.Thread(target=responder)
+            t.start()
+            # 1) SSE request with systemInstruction + prior history
+            r_sse = client.post(
+                "/v1beta/models/gemini-web:streamGenerateContent?alt=sse",
+                headers=headers,
+                json={
+                    "systemInstruction": {"parts": [{"text": "Project: T3Demo"}]},
+                    "contents": [
+                        {"role": "user", "parts": [{"text": "Step 1"}]},
+                        {"role": "model", "parts": [{"text": "Step 1 done"}]},
+                        {"role": "user", "parts": [{"text": "Step 2"}]},
+                    ],
+                },
+            )
+            # 2) Non-streaming generateContent should filter out thought and include full tail
+            r_gen = client.post(
+                "/v1beta/models/gemini-web:generateContent",
+                headers=headers,
+                json={"contents": [{"role": "user", "parts": [{"text": "Ping"}]}]},
+            )
+            t.join(timeout=5)
+
+            assert r_sse.status_code == 200
+            sse_body = concat_sse_text(parse_sse_events(r_sse.text))
+            assert "Hello complete tail!" in sse_body
+            assert "Project: T3Demo" in sent_prompts[0]
+            assert "Step 1 done" in sent_prompts[0]
+
+            assert r_gen.status_code == 200
+            gen_txt = r_gen.json()["candidates"][0]["content"]["parts"][0]["text"]
+            assert gen_txt == "Hello complete tail!"
+            assert "internal thought" not in gen_txt

@@ -1590,10 +1590,13 @@
                 delta = md.slice(lastText.length);
               } else {
                 // Handle Angular streaming reflow (e.g. "多场景" retroactively wrapped into "**多场景应用**")
-                // without re-emitting already-printed characters!
-                const tail = lastText.replace(/\*\*/g, '').slice(-16);
+                // Search near the previous plain-text offset (NOT lastIndexOf over the whole document!)
+                // so repeated phrases or closing code fences never skip intermediate paragraphs.
+                const plainLast = lastText.replace(/\*\*/g, '');
+                const tail = plainLast.slice(-16);
                 const plainMd = md.replace(/\*\*/g, '');
-                const tailIdx = tail.length >= 2 ? plainMd.lastIndexOf(tail) : -1;
+                const searchFrom = Math.max(0, plainLast.length - 48);
+                const tailIdx = tail.length >= 2 ? plainMd.indexOf(tail, searchFrom) : -1;
                 if (tailIdx !== -1) {
                   const plainAfter = plainMd.slice(tailIdx + tail.length);
                   // Map back to raw md suffix of matching plain length
@@ -1682,9 +1685,25 @@
         });
       }
 
-      // 7) Emit TURN_DONE (do one final DOM read in case last chunk rendered right at settle)
-      if (!lastText && targetResp) {
-        lastText = extractResponseMarkdown(targetResp) || normText(targetResp.innerText || '');
+      // 7) Emit TURN_DONE (always do one final DOM read in case trailing chars rendered right at settle)
+      if (targetResp) {
+        const freshMd = extractResponseMarkdown(targetResp);
+        if (freshMd && freshMd.length > lastText.length) {
+          if (freshMd.startsWith(lastText)) {
+            const extraDelta = freshMd.slice(lastText.length);
+            if (extraDelta) {
+              sendBridgeEvent({
+                type: 'STREAM_DELTA',
+                turnId: turnId,
+                delta: extraDelta,
+                fullText: freshMd
+              });
+            }
+          }
+          lastText = freshMd;
+        } else if (!lastText) {
+          lastText = freshMd || normText(targetResp.innerText || '');
+        }
       }
       sendBridgeEvent({
         type: 'TURN_DONE',

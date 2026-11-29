@@ -107,6 +107,9 @@ class ParsedUserTurn:
     image_errors: List[str] = field(default_factory=list)
     dropped_bytes: int = 0
     is_agy_aux_request: bool = False
+    system_text: str = ""
+    history_text: str = ""
+    history_turns: int = 0
 
 
 @dataclass
@@ -156,8 +159,93 @@ def parse_img_directives(text: str) -> Tuple[str, List[Dict[str, Any]], List[str
     return cleaned, images, errors
 
 
+def _extract_parts_text(parts: Any, *, include_function_responses: bool = True) -> List[str]:
+    out: List[str] = []
+    if not isinstance(parts, list):
+        return out
+    for part in parts:
+        if not isinstance(part, dict):
+            continue
+        if isinstance(part.get("text"), str) and part["text"].strip():
+            out.append(part["text"])
+        elif include_function_responses:
+            fr = part.get("functionResponse") or part.get("function_response")
+            if isinstance(fr, dict):
+                fname = str(fr.get("name") or "tool")
+                resp = fr.get("response")
+                try:
+                    resp_s = json.dumps(resp, ensure_ascii=False) if not isinstance(resp, str) else resp
+                except Exception:
+                    resp_s = str(resp)
+                if resp_s:
+                    out.append(f"[Tool Result `{fname}`]: {resp_s[:4000]}")
+    return out
+
+
+def _extract_system_instruction(body: Dict[str, Any], max_chars: int = 12000) -> str:
+    """Extract concise systemInstruction text for external clients (skips giant >24KB agy tool blobs)."""
+    raw = body.get("systemInstruction")
+    if raw is None:
+        raw = body.get("system_instruction")
+    if raw is None:
+        return ""
+    texts: List[str] = []
+    if isinstance(raw, str):
+        texts.append(raw)
+    elif isinstance(raw, dict):
+        texts.extend(_extract_parts_text(raw.get("parts"), include_function_responses=False))
+        if isinstance(raw.get("text"), str):
+            texts.append(raw["text"])
+    joined = "\n".join(t.strip() for t in texts if t and t.strip()).strip()
+    if not joined:
+        return ""
+    # Skip massive agy-style internal system prompts (>24KB) so they don't bloat Gemini Web
+    if len(joined.encode("utf-8")) > 24000:
+        return ""
+    if len(joined) > max_chars:
+        return joined[:max_chars] + "\n... [system context truncated]"
+    return joined
+
+
+def _format_prior_history(contents: List[Any], latest_idx: int, max_chars: int = 20000) -> Tuple[str, int]:
+    """Format prior conversation turns (before latest_idx) for stateless API clients like T3 Code."""
+    if latest_idx <= 0:
+        return "", 0
+    blocks: List[str] = []
+    turn_count = 0
+    for item in contents[:latest_idx]:
+        if not isinstance(item, dict):
+            continue
+        role = str(item.get("role") or "user").lower()
+        parts_txt = _extract_parts_text(item.get("parts"), include_function_responses=True)
+        joined = "\n".join(t.strip() for t in parts_txt if t and t.strip()).strip()
+        if not joined:
+            continue
+        # Clean agy envelopes if present
+        joined = unwrap_agy_user_text(joined)
+        if not joined:
+            continue
+        label = "Assistant" if role in {"model", "assistant"} else "User"
+        if len(joined) > 4000:
+            joined = joined[:4000] + "\n... [truncated]"
+        blocks.append(f"[{label}]\n{joined}")
+        turn_count += 1
+    if not blocks:
+        return "", 0
+    # Keep the most recent turns within max_chars budget
+    selected: List[str] = []
+    total = 0
+    for blk in reversed(blocks):
+        if total + len(blk) > max_chars and selected:
+            break
+        selected.append(blk)
+        total += len(blk) + 2
+    selected.reverse()
+    return "\n\n".join(selected), turn_count
+
+
 def extract_latest_user_turn(body: Dict[str, Any]) -> ParsedUserTurn:
-    """Drop tools/toolConfig/systemInstruction and extract only the latest role=='user' entry."""
+    """Drop tools/toolConfig, extract latest user turn, and preserve concise system/history context."""
     dropped_bytes = 0
     for key in ("tools", "toolConfig", "systemInstruction", "system_instruction"):
         if key in body and body[key] is not None:
@@ -168,18 +256,22 @@ def extract_latest_user_turn(body: Dict[str, Any]) -> ParsedUserTurn:
 
     contents = body.get("contents") or []
     latest_user: Optional[Dict[str, Any]] = None
+    latest_idx = -1
     if isinstance(contents, list):
-        for item in reversed(contents):
+        for idx in range(len(contents) - 1, -1, -1):
+            item = contents[idx]
             if not isinstance(item, dict):
                 continue
             role = (item.get("role") or "user").lower()
             if role == "user":
                 latest_user = item
+                latest_idx = idx
                 break
         if latest_user is None and contents:
             last = contents[-1]
             if isinstance(last, dict):
                 latest_user = last
+                latest_idx = len(contents) - 1
 
     text_parts: List[str] = []
     images: List[Dict[str, Any]] = []
@@ -192,6 +284,17 @@ def extract_latest_user_turn(body: Dict[str, Any]) -> ParsedUserTurn:
                     continue
                 if "text" in part and isinstance(part["text"], str):
                     text_parts.append(part["text"])
+                else:
+                    fr = part.get("functionResponse") or part.get("function_response")
+                    if isinstance(fr, dict):
+                        fname = str(fr.get("name") or "tool")
+                        resp = fr.get("response")
+                        try:
+                            resp_s = json.dumps(resp, ensure_ascii=False) if not isinstance(resp, str) else resp
+                        except Exception:
+                            resp_s = str(resp)
+                        if resp_s:
+                            text_parts.append(f"[Tool Result `{fname}`]: {resp_s[:6000]}")
                 inline = part.get("inlineData") or part.get("inline_data")
                 if isinstance(inline, dict) and inline.get("data"):
                     mime = inline.get("mimeType") or inline.get("mime_type") or "image/png"
@@ -225,12 +328,22 @@ def extract_latest_user_turn(body: Dict[str, Any]) -> ParsedUserTurn:
         ):
             is_aux = True
 
+    system_text = "" if has_user_req_tag else _extract_system_instruction(body)
+    history_text, history_turns = (
+        _format_prior_history(contents, latest_idx)
+        if isinstance(contents, list) and latest_idx > 0
+        else ("", 0)
+    )
+
     return ParsedUserTurn(
         text=cleaned_text,
         images=images,
         image_errors=img_errors,
         dropped_bytes=dropped_bytes,
         is_agy_aux_request=is_aux,
+        system_text=system_text,
+        history_text=history_text,
+        history_turns=history_turns,
     )
 
 

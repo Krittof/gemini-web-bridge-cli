@@ -525,7 +525,7 @@ async def execute_web_turn(
         "text": prompt_text,
         "images": images,
         "newChat": new_chat,
-        "settleMs": int(stream_cfg.get("settle_ms") or 350),
+        "settleMs": max(800, int(stream_cfg.get("settle_ms") or 1000)),
         "turnTimeoutS": int(timeout_s),
         "minCapturePx": int(media_cfg.get("min_capture_px") or 128),
         "preferredMode": str(state.config.get("gemini_mode") or "task").lower(),
@@ -615,9 +615,25 @@ async def execute_web_turn(
                 if ev.get("activeModel"):
                     ext.active_model = str(ev["activeModel"])
 
-                # If finalText wasn't streamed (e.g. instant response), emit it now
-                if final_text and not out_text_acc:
-                    yield {"kind": "delta", "text": final_text}
+                # Emit any trailing text present in final_text that was not streamed yet
+                if final_text:
+                    if not out_text_acc:
+                        out_text_acc = final_text
+                        yield {"kind": "delta", "text": final_text}
+                    elif final_text.startswith(out_text_acc) and len(final_text) > len(out_text_acc):
+                        missing_tail = final_text[len(out_text_acc):]
+                        out_text_acc = final_text
+                        yield {"kind": "delta", "text": missing_tail}
+                    elif len(final_text) > len(out_text_acc) + 8:
+                        # Handle minor formatting reflow where final_text grew past out_text_acc
+                        p = 0
+                        max_p = min(len(out_text_acc), len(final_text))
+                        while p < max_p and out_text_acc[p] == final_text[p]:
+                            p += 1
+                        missing_tail = final_text[p:]
+                        if missing_tail and not out_text_acc.endswith(missing_tail):
+                            out_text_acc = final_text
+                            yield {"kind": "delta", "text": missing_tail}
 
                 # Append saved generated image links
                 if saved_media_recs:
@@ -1078,6 +1094,22 @@ async def stream_turn_chunks(
                 else:
                     yield build_gemini_chunk("> [Auto-Handoff skipped due to summary error; continuing current chat.]\n\n", model_version=model_alias)
 
+            # Preserve external client context (e.g. T3 Code / stateless API clients):
+            # - Inject concise systemInstruction on turn 0 (or whenever full history is re-seeded)
+            # - Inject prior conversation history when client sends multi-turn contents into a
+            #   fresh or out-of-sync Gemini Web chat
+            context_blocks: List[str] = []
+            need_history = bool(
+                parsed.history_text
+                and (state.session.turn_count == 0 or parsed.history_turns > state.session.turn_count * 2 + 1)
+            )
+            if parsed.system_text and (state.session.turn_count == 0 or need_history):
+                context_blocks.append(f"[System Context]\n{parsed.system_text}")
+            if need_history:
+                context_blocks.append(f"[Previous Conversation Context]\n{parsed.history_text}")
+            if context_blocks:
+                prompt_to_send = "\n\n".join(context_blocks) + f"\n\n[Current User Request]\n{prompt_to_send}"
+
             # If a previous /handoff queued a brief, prepend it once on the fresh chat
             if state.session.pending_handoff_brief:
                 brief = state.session.pending_handoff_brief
@@ -1216,7 +1248,7 @@ async def handle_gemini_model_action(model_action: str, request: Request):
             if cands:
                 parts = (cands[0].get("content") or {}).get("parts") or []
                 for p in parts:
-                    if isinstance(p, dict) and p.get("text"):
+                    if isinstance(p, dict) and p.get("text") and not p.get("thought"):
                         texts.append(p["text"])
             if chunk.get("usageMetadata"):
                 last_usage = chunk["usageMetadata"]
