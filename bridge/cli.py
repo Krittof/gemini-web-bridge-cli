@@ -50,6 +50,11 @@ from rich.table import Table
 from rich.text import Text
 
 PROJECT_ROOT = Path(os.environ.get("GEMINI_BRIDGE_ROOT", Path(__file__).resolve().parent.parent)).resolve()
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from bridge.features import FeatureRouter, V11_SLASH_COMMANDS, expand_prompt_mentions
+
 CONFIG_PATH = PROJECT_ROOT / "config.json"
 SECRETS_PATH = PROJECT_ROOT / "secrets.json"
 HISTORY_PATH = PROJECT_ROOT / "logs" / ".cli_history"
@@ -57,9 +62,10 @@ HISTORY_PATH = PROJECT_ROOT / "logs" / ".cli_history"
 if os.name == "nt":
     os.system("")
 
-CLI_VERSION = "1.0.0"
+CLI_VERSION = "1.1.0"
 
 SLASH_COMMANDS: list[Tuple[str, str]] = [
+    *V11_SLASH_COMMANDS,
     ("/history", "列出或切换历史会话 (/history 查看列表，/history 2 切到第2条)"),
     ("/browser", "显示或隐藏后台 Gemini 网页窗口"),
     ("/ui", "唤起伴生小窗控制面板 (账号/额度/媒体/网页显隐)"),
@@ -83,12 +89,21 @@ SLASH_COMMANDS: list[Tuple[str, str]] = [
 
 
 class SlashCompleter(Completer):
+    def __init__(self, extra_provider=None) -> None:
+        self._extra_provider = extra_provider
+
     def get_completions(self, document, complete_event) -> Iterable[Completion]:
         text = document.text_before_cursor.lstrip()
         if not text.startswith("/"):
             return
         low = text.lower()
-        for cmd, desc in SLASH_COMMANDS:
+        entries = list(SLASH_COMMANDS)
+        if callable(self._extra_provider):
+            try:
+                entries.extend(self._extra_provider())
+            except Exception:
+                pass
+        for cmd, desc in entries:
             if cmd.lower().startswith(low):
                 yield Completion(
                     cmd,
@@ -221,6 +236,8 @@ def print_help(console: Console) -> None:
     tbl.add_column("Description", style="#e2e8f0")
     for cmd, desc in SLASH_COMMANDS:
         tbl.add_row(cmd, desc)
+    tbl.add_row('@file:<path>', '注入本地源码文件上下文 (无需 MCP，含空格请加引号)')
+    tbl.add_row('@git', '注入当前仓库 git status + git diff 上下文 (无需 MCP)')
     tbl.add_row('@img:<path>', '附加本地图片 (含空格用 @img:"D:\\a b\\1.png")')
     tbl.add_row('?', '随时呼出本新手指南与核心指令提示框')
     console.print(tbl)
@@ -283,9 +300,10 @@ def build_bottom_toolbar(state_cache: Dict[str, Any], client: httpx.Client, base
 
 def stream_plain(client: httpx.Client, base_url: str, token: str, prompt: str) -> int:
     """Plain stdout streaming for non-interactive -p mode."""
+    expanded = expand_prompt_mentions(prompt, Path.cwd())
     url = f"{base_url}/v1beta/models/gemini-web:streamGenerateContent?alt=sse"
     headers = {"x-goog-api-key": token, "Content-Type": "application/json"}
-    payload = {"contents": [{"role": "user", "parts": [{"text": prompt}]}]}
+    payload = {"contents": [{"role": "user", "parts": [{"text": expanded.prompt}]}]}
     try:
         with client.stream("POST", url, headers=headers, json=payload, timeout=None) as resp:
             if resp.status_code != 200:
@@ -1122,9 +1140,42 @@ def run_tui(client: httpx.Client, base_url: str, token: str) -> int:
         msg = labels[trace_mode]
         run_in_terminal(lambda: console.print(msg))
 
+    reserved_cmds = tuple(c.split(" ", 1)[0] for c, _ in SLASH_COMMANDS)
+    feature_router = FeatureRouter(
+        project_root=PROJECT_ROOT,
+        cwd=Path.cwd(),
+        reserved_commands=reserved_cmds,
+    )
+
+    def _send_turn(prompt_text: str) -> Tuple[int, str]:
+        prepared = feature_router.preprocess_prompt(prompt_text, console)
+        console.print()
+        rc = stream_rich(
+            console,
+            client,
+            base_url,
+            token,
+            prepared,
+            trace_mode=trace_mode,
+            last_trace_store=last_trace,
+            state_cache=state_cache,
+        )
+        if last_trace.get("steps"):
+            turn_history.append(
+                {
+                    "turn_no": len(turn_history) + 1,
+                    "prompt": last_trace.get("prompt") or prepared,
+                    "steps": list(last_trace["steps"]),
+                    "elapsed_s": int(last_trace.get("elapsed_s") or 1),
+                }
+            )
+        console.print()
+        state_cache["ts"] = 0.0
+        return rc, str(last_trace.get("answer") or "")
+
     session: PromptSession[str] = PromptSession(
         history=FileHistory(str(HISTORY_PATH)),
-        completer=SlashCompleter(),
+        completer=SlashCompleter(extra_provider=feature_router.extra_slash_entries),
         complete_while_typing=True,
         reserve_space_for_menu=10,
         style=pt_style,
@@ -1192,29 +1243,20 @@ def run_tui(client: httpx.Client, base_url: str, token: str) -> int:
             print_banner(console, base_url, state_cache["data"])
             continue
 
-        console.print()
-        stream_rich(
-            console,
-            client,
-            base_url,
-            token,
-            user_in,
-            trace_mode=trace_mode,
-            last_trace_store=last_trace,
-            state_cache=state_cache,
+        handled, expanded_prompt = feature_router.handle_command(
+            user_in=user_in,
+            console=console,
+            client=client,
+            base_url=base_url,
+            send_turn=_send_turn,
+            fetch_state=lambda: fetch_state(client, base_url),
         )
-        if last_trace.get("steps"):
-            turn_history.append(
-                {
-                    "turn_no": len(turn_history) + 1,
-                    "prompt": last_trace.get("prompt") or user_in,
-                    "steps": list(last_trace["steps"]),
-                    "elapsed_s": int(last_trace.get("elapsed_s") or 1),
-                }
-            )
-        console.print()
-        # Force toolbar refresh right after turn completes
-        state_cache["ts"] = 0.0
+        if handled:
+            if expanded_prompt:
+                _send_turn(expanded_prompt)
+            continue
+
+        _send_turn(user_in)
 
 
 def main() -> int:

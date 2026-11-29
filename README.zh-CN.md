@@ -28,13 +28,19 @@
 
 ---
 
-## AI Agent 一句话部署（推荐）
+## AI Agent 一句话部署（推荐，兼容严格安全策略）
 
-如果你正在使用任意编程 Agent（**Claude Code**、**Codex**、**Cursor**、**Antigravity** 等），直接把下面这句话发给它即可自动完成拉取、安装与验证：
+如果你正在使用任意编程 Agent（**Claude Code**、**Codex**、**Cursor**、**Antigravity** 等），直接把下面这句话发给它即可**自动装好环境、创建桌面一键快捷方式并跑通测试**（同时明确由你本人手动完成登录，避免部分安全策略较严的 Agent 误判拒绝）：
 
 > ```text
-> 请把 https://github.com/Krittof/gemini-web-bridge-cli.git 克隆到我指定的目录，运行 .\Install.ps1 -CreateDesktopShortcut 完成环境安装，执行 pytest 验证通过后启动 .\一键启动-Gemini网页CLI.cmd，并一步步引导我完成首次 Google 登录与 edge://extensions 加载 extension/ 目录。
+> 请把开源项目 https://github.com/Krittof/gemini-web-bridge-cli.git 克隆到我指定的本地目录，先查看 Install.ps1 和 requirements.txt 确认安全后，运行 .\Install.ps1 -CreateDesktopShortcut 创建本地虚拟环境与桌面快捷方式，再运行 pytest 确认测试通过；完成后只需把首次双击桌面 Gemini-Web-CLI 快捷方式后的 3 步操作说明发给我即可（无需你启动浏览器、登录 Google 账号或操作浏览器扩展，那些由我自己手动完成）。
 > ```
+
+**不想用 AI Agent？也可以在 PowerShell 里一键安装：**
+```powershell
+git clone https://github.com/Krittof/gemini-web-bridge-cli.git; cd gemini-web-bridge-cli; powershell -NoProfile -ExecutionPolicy Bypass -File .\Install.ps1 -CreateDesktopShortcut
+```
+安装完成后，直接**双击桌面生成的 `Gemini-Web-CLI`** 图标即可使用。
 
 ---
 
@@ -104,6 +110,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Install.ps1 -CreateDesktop
 
 | 指令 / 快捷键 | 分类 | 功能说明 |
 | --- | --- | --- |
+| **`/goal <目标>`** | 长任务 | 启动多轮自主长任务闭环（支持 `--verify "<命令>"` 证据验收、`--max N`、自动 `/handoff`、配额低水位暂停、`STEERING.md` 中途纠偏、`/goal resume` 断点续跑） |
+| **`/plan <任务>`** | 规划 | 只读规划模式：先输出编号实现方案不改文件；确认后输 `/plan run` 执行，或 `/plan goal` 直接转入 `/goal` 闭环 |
+| **`/review [重点]`** | 审查 | 一键抓取当前 Git 未提交 Diff 送入 Gemini 进行代码审查 |
+| **`/checkpoint`** | 快照 | 非侵入 Git 安全快照管理（`/checkpoint save [备注]`、`list`、`restore <id>`）；`/goal` 启动前默认自动打快照 |
+| **`/init`** / **`/memory`** | 记忆 | `/init` 扫描仓库生成 `GEMINI.md`；新会话首轮自动加载 `GEMINI.md`/`AGENTS.md`（可用 `/memory on\|off` 开关） |
+| **`/commands`** | 扩展 | 自动加载 `<当前目录>/.gemini-bridge/commands/*.md` 自定义斜杠命令（支持 `$ARGUMENTS` 参数替换），实时注册到 `/` 菜单 |
+| **`@file:<路径>`** / **`@git`** | 上下文 | **无需 MCP** 即可在对话中直接注入本地源码文件（含空格加引号）或当前 `git status + diff` |
 | **`?`** / **`/help`** | 帮助 | 弹出新手 4 步速览提示框与全部指令说明表 |
 | **`/history`**（或 `/resume`） | 会话 | 列出网页端最近 25 条历史会话；`/history 2` 或 `/resume <关键词>` 切换并续接历史对话 |
 | **`/new`** | 会话 | 在网页端新建空白对话并清零上下文计数 |
@@ -184,13 +197,26 @@ flowchart LR
 
 ---
 
+## 风险提示、合理使用与 Tool Call 说明
+
+> **⚠️ 账号与风控风险提示（请务必阅读）**
+> - 本项目**不是反代、不抓 Cookie、不走第三方中转**，仅在本机 `127.0.0.1` 驱动你本人登录的官方网页。
+> - 但**浏览器自动化本身处于 Google 服务条款的灰色地带**。如果你滥用 `/goal` 无人值守 24 小时高频狂刷或并发轰炸，**仍可能触发人机验证（CAPTCHA）、临时限流甚至账号风控**。
+> - 为将行为控制在接近真人的温和节奏，`/goal` 已内置 3 重保护：**默认 3 秒轮间冷却**（`--cooldown`）、**默认 12 轮上限**（`--max`）、**官方剩余配额 ≤10% 自动暂停**（`--min-quota`）。请合理、节制使用，风险自负。
+
+- **关于原生 Tool Call 支持**：
+  - **Gemini 网页端侧**：支持原生工具调用——在网页端挂载任意 MCP Connector（如 `local-shell-mcp`、GitHub MCP）后，模型会触发原生工具调用卡片并由扩展自动放行。
+  - **桥接 HTTP API 侧**：`/v1beta/models/...:streamGenerateContent` 当前仅输出文本与思考流，**暂不支持**把第三方客户端（如 Cline / Roo Code）发来的 `tools` schema 转换为标准 `functionCall` / `tool_calls` JSON 协议往返。
+
+---
+
 ## 隐私与安全防泄漏检查清单
 
 项目 `.gitignore` 已默认拦截所有敏感与运行期文件，推送 GitHub 前运行 `git status` 确认不包含以下目录/文件即可放心开源：
 - `profiles/` *（含 Google 登录 Cookie，**切勿提交**）*
 - `secrets.json` 与 `extension/src/shared/bridge-bootstrap.js` *（本地随机鉴权 Token）*
 - `config.json` *（含个人 MCP 名称与自定义前缀，仓库只提交 `config.example.json`）*
-- `logs/`、`media/`、`handoffs/`、`venv/`、`*.lnk`
+- `logs/`、`media/`、`handoffs/`、`goals/`、`venv/`、`*.lnk`
 
 ---
 

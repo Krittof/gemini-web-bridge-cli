@@ -387,17 +387,20 @@
     let el = want === 'task' ? btns.task : btns.chat;
 
     // Gemini only renders the Chat/Task pill toggle on the New Chat landing page (/app).
-    // If we are inside an existing chat, try clicking New Chat first; if still not found, ask SW to navigate to /app.
+    // If we are inside an existing chat, click New Chat first.
     if (!el && location.pathname !== '/app') {
-      const clickedBtn = await openNewChat(true);
-      if (clickedBtn) {
-        const deadline = Date.now() + 4000;
-        while (Date.now() < deadline) {
-          await sleep(250);
-          btns = findChatModeButtons();
-          el = want === 'task' ? btns.task : btns.chat;
-          if (el) break;
-        }
+      await openNewChat(true);
+    }
+
+    // Even when already on /app (e.g. right after /new or initial page boot),
+    // Angular may still be asynchronously hydrating the Chat/Task pills — wait briefly!
+    if (!el) {
+      const deadline = Date.now() + 4000;
+      while (Date.now() < deadline) {
+        await sleep(200);
+        btns = findChatModeButtons();
+        el = want === 'task' ? btns.task : btns.chat;
+        if (el) break;
       }
     }
 
@@ -444,6 +447,30 @@
             .filter(function (t, i, a) { return t.indexOf('-') !== -1 && a.indexOf(t) === i; })
             .slice(0, 40)
         : [];
+    }
+    if (action === 'mode_probe') {
+      const seen = [];
+      const els = document.querySelectorAll('button, a, mat-button-toggle, [role="tab"], [role="radio"], [role="button"], [tabindex="0"]');
+      for (const el of els) {
+        if (!isVisible(el)) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width < 16 || r.height < 16 || r.width > 320 || r.height > 90) continue;
+        const txt = normText(el.innerText || el.textContent).slice(0, 60);
+        const aria = normText(el.getAttribute('aria-label') || el.getAttribute('mattooltip') || '').slice(0, 60);
+        if (!txt && !aria) continue;
+        seen.push({
+          tag: el.tagName.toLowerCase(),
+          role: el.getAttribute('role') || '',
+          txt: txt,
+          aria: aria,
+          w: Math.round(r.width),
+          h: Math.round(r.height),
+          x: Math.round(r.left),
+          y: Math.round(r.top)
+        });
+        if (seen.length >= 60) break;
+      }
+      info.visibleButtons = seen;
     }
     if (action === 'models' && picker) {
       dispatchRealClick(picker);

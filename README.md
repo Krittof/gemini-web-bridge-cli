@@ -28,13 +28,19 @@
 
 ---
 
-## One-Sentence AI Agent Deployment
+## One-Sentence AI Agent Deployment (Policy-Friendly)
 
-Already using a coding agent (**Claude Code**, **Codex**, **Cursor**, **Antigravity**, etc.)? Paste this single sentence into your agent:
+Already using a coding agent (**Claude Code**, **Codex**, **Cursor**, **Antigravity**, etc.)? Paste this single sentence so the agent installs the virtualenv, creates your one-click Desktop shortcut, verifies `pytest`, and hands you the 3-step manual sign-in instructions (without asking the agent to sign into Google or modify browser internals, which avoids false-positive refusals in strict agents):
 
 > ```text
-> Clone https://github.com/Krittof/gemini-web-bridge-cli.git into a folder of my choice, run .\Install.ps1 -CreateDesktopShortcut, verify pytest passes, then launch .\一键启动-Gemini网页CLI.cmd and guide me step-by-step through the one-time Google sign-in and loading the extension/ folder via edge://extensions.
+> Clone the open-source repo https://github.com/Krittof/gemini-web-bridge-cli.git into a local folder of my choice, inspect Install.ps1 and requirements.txt first, then run .\Install.ps1 -CreateDesktopShortcut to set up the local venv and Desktop shortcut, and verify pytest passes. When done, just print the 3-step guide for what I should do after double-clicking the Gemini-Web-CLI Desktop shortcut (do not launch a browser, sign into Google, or touch browser extensions — I will do that manually).
 > ```
+
+**Or install directly in PowerShell (no AI agent needed):**
+```powershell
+git clone https://github.com/Krittof/gemini-web-bridge-cli.git; cd gemini-web-bridge-cli; powershell -NoProfile -ExecutionPolicy Bypass -File .\Install.ps1 -CreateDesktopShortcut
+```
+Then simply **double-click `Gemini-Web-CLI`** on your Desktop to launch.
 
 ---
 
@@ -104,6 +110,13 @@ Want Gemini Web to read/edit files and run commands on your PC like a full codin
 
 | Command / Key | Category | Action |
 | --- | --- | --- |
+| **`/goal <objective>`** | Autonomy | Run a multi-turn autonomous goal loop (`--verify "<cmd>"` evidence gate, `--max N`, auto `/handoff`, low-quota pause, `STEERING.md` steering, `/goal resume`) |
+| **`/plan <task>`** | Planning | Read-only planning mode; review the numbered plan, then `/plan run` or `/plan goal` to execute |
+| **`/review [focus]`** | Review | Send current uncommitted Git diff to Gemini for a structured code review |
+| **`/checkpoint`** | Safety | Non-destructive Git snapshots (`/checkpoint save [note]`, `list`, `restore <id>`); auto-created before `/goal` runs |
+| **`/init`** / **`/memory`** | Memory | `/init` scaffolds `GEMINI.md`; first turn auto-loads `GEMINI.md`/`AGENTS.md` (`/memory on\|off`) |
+| **`/commands`** | Custom | Auto-loads custom slash commands from `<cwd>/.gemini-bridge/commands/*.md` with `$ARGUMENTS` expansion |
+| **`@file:<path>`** / **`@git`** | Context | Inject local source files or `git status + diff` directly into prompts — **works without MCP** |
 | **`?`** / **`/help`** | Help | Open the built-in beginner Quick Guide box & full command table |
 | **`/history`** (or `/resume`) | Sessions | List your 25 most recent Gemini Web chats; `/history 2` or `/resume <keyword>` switches to & continues that chat |
 | **`/new`** | Sessions | Start a fresh blank Gemini Web chat and reset context counters |
@@ -182,13 +195,26 @@ Each Google account uses an isolated profile folder (`profiles/<id>/`) with inde
 
 ---
 
+## Usage Risk, Fair Use & Native Tool Call Notes
+
+> **⚠️ Account & Automation Risk Notice (Please Read)**
+> - This bridge is **not a reverse proxy**, does **not** scrape cookies, and never routes traffic through third-party servers — it runs locally on `127.0.0.1` against your own signed-in browser session.
+> - However, **browser automation sits in a gray area under Google's Terms of Service**. Unattended 24/7 high-frequency hammering via `/goal` can still trigger CAPTCHAs, temporary throttling, or account risk controls.
+> - Built-in pacing guardrails are enabled by default in `/goal`: **3s inter-turn cooldown** (`--cooldown`), **12-turn cap** (`--max`), and **auto-pause when official remaining quota ≤10%** (`--min-quota`). Use responsibly and at your own discretion.
+
+- **Native Tool Call Support**:
+  - **Gemini Web side (Supported)**: Any MCP Connector registered in Gemini Web (e.g., `local-shell-mcp`, GitHub MCP) runs native tool-call cards with automatic approval via the bundled extension.
+  - **Bridge HTTP API side (Not yet supported)**: `/v1beta/models/...:streamGenerateContent` streams text and thoughts only; it does **not** currently translate external client `tools` schemas (e.g., Cline / Roo Code) into API-level `functionCall` / `tool_calls` JSON round-trips.
+
+---
+
 ## Privacy & Security Checklist (Before Pushing Forks)
 
 All private/runtime artifacts are blocked by `.gitignore` by default — verify with `git status` before pushing:
 - `profiles/` *(Google login cookies & browser data — **NEVER commit**)*
 - `secrets.json` & `extension/src/shared/bridge-bootstrap.js` *(local random bearer token)*
 - `config.json` *(your personal MCP names, custom prefixes, account labels — commit `config.example.json` only)*
-- `logs/`, `media/`, `handoffs/`, `venv/`, `*.lnk`
+- `logs/`, `media/`, `handoffs/`, `goals/`, `venv/`, `*.lnk`
 
 ---
 
