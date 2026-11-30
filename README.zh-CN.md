@@ -4,7 +4,50 @@
 
 # Gemini Web Bridge CLI
 
-> 把你的 **Gemini 网页端订阅**（`https://gemini.google.com/app`）变成现代化、零 API 额外计费的本地终端 CLI —— 原生支持 **Task 自主任务模式**、**思考轨迹查看**、**One-Dark 语法高亮流式输出**、**彻底隐身的后台浏览器**、**多账号隔离切换** 与 **可插拔任意 MCP 工具**（如 `local-shell-mcp`）。
+<p align="left">
+  <a href="https://github.com/Krittof/gemini-web-bridge-cli/releases/latest"><img src="https://img.shields.io/github/v/release/Krittof/gemini-web-bridge-cli?color=2563eb&label=Release" alt="Latest Release" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-22c55e" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-0ea5e9" alt="Windows 10/11" />
+  <img src="https://img.shields.io/badge/Python-3.10%2B-3b82f6" alt="Python 3.10+" />
+  <img src="https://img.shields.io/badge/OpenAI%20API-127.0.0.1%20Local-8b5cf6" alt="OpenAI Local Adapter" />
+  <img src="https://img.shields.io/badge/No%20Cookie%20Scraping-Not%20a%20Reverse%20Proxy-14b8a6" alt="Not a Reverse Proxy" />
+</p>
+
+> 把你的 **Gemini 网页端订阅**（`https://gemini.google.com/app`）变成现代化、零 API 额外计费的本地终端 CLI —— 原生支持 **`/goal` 长任务闭环**、**Task 自主任务模式**、**思考轨迹查看**、**One-Dark 语法高亮流式输出**、**彻底隐身的后台浏览器**、**本机 OpenAI 兼容适配** 与 **可插拔任意 MCP 工具**。
+
+---
+
+## 新用户一键部署（独立指令框）
+
+> [!TIP]
+> **AI Agent 一句话部署（推荐，兼容严格安全策略）** — 直接复制下面整段发给 Claude Code / Codex / Cursor / Antigravity 等任意编程 Agent，自动完成克隆、装依赖、建桌面快捷方式并跑通测试：
+
+```text
+请把开源项目 https://github.com/Krittof/gemini-web-bridge-cli.git 克隆到我指定的本地目录，先查看 Install.ps1 和 requirements.txt 确认安全后，运行 .\Install.ps1 -CreateDesktopShortcut 创建本地虚拟环境与桌面快捷方式，再运行 pytest 确认测试通过；完成后只需把首次双击桌面 Gemini-Web-CLI 快捷方式后的 3 步操作说明发给我即可（无需你启动浏览器、登录 Google 账号或操作浏览器扩展，那些由我自己手动完成）。
+```
+
+**不想用 AI Agent？PowerShell 一行直接安装：**
+```powershell
+git clone https://github.com/Krittof/gemini-web-bridge-cli.git; cd gemini-web-bridge-cli; powershell -NoProfile -ExecutionPolicy Bypass -File .\Install.ps1 -CreateDesktopShortcut
+```
+安装完成后，直接**双击桌面生成的 `Gemini-Web-CLI`** 图标即可使用。
+
+---
+
+## 老用户一键更新（独立指令框，100% 保留登录态）
+
+> [!NOTE]
+> **AI Agent 一句话更新** — 自动停止旧进程、拉取最新代码、同步依赖并跑通测试，绝不改动你的 `profiles/`、`config.json` 与 `secrets.json`：
+
+```text
+请在我的本地 gemini-web-bridge-cli 目录中帮我升级到最新版（不要删除或改动 profiles/、config.json、secrets.json）：先运行 .\scripts\Stop-All.ps1 停止旧进程，再执行 git pull origin main 拉取最新代码，用 .\venv\Scripts\pip.exe install -r requirements.txt 同步依赖并运行 .\venv\Scripts\pytest.exe -q 验证全部通过；完成后提醒我如果扩展有更新请在 edge://extensions 点一下刷新图标（无需你操作浏览器或重新登录）。
+```
+
+**PowerShell 一行直接更新（在项目目录内运行）：**
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Stop-All.ps1; git pull origin main; .\venv\Scripts\pip.exe install -r requirements.txt; .\venv\Scripts\pytest.exe -q
+```
+*注：如本版更新了扩展脚本，拉取后在 `edge://extensions` 点一下本扩展卡片上的刷新图标即可。*
 
 ---
 
@@ -25,35 +68,6 @@
 | **丝滑的本地终端体验** | 零闪烁逐字流式输出、**One-Dark 24-bit 代码块真彩色高亮**、输入 `/` 即刻弹出的指令补全菜单、内置 **`?` 新手速查提示框**、生成期间依然常驻的深色底边栏、`Ctrl+T` 多轮思维轨迹查看层、`F2` 轨迹显示模式切换、以及 **`Ctrl+C` 真打断网页生成**。 |
 | **彻底隐身的后台浏览器** | Windows 下通过 `WS_EX_TOOLWINDOW` 将专用浏览器离屏隐藏——**桌面、任务栏、Alt+Tab 全部隐身**，同时保持非最小化状态，**完全不触发 Chromium 后台降频卡顿**；需要时输 `/browser` 秒唤出，关闭 CLI（`/exit` 或点右上角 `X`）自动关闭全部进程。 |
 | **完全目录自包含、零污染** | 虚拟环境、账号目录、随机 Token、日志与图片全部隔离在项目文件夹内，绝不修改你日常使用的 Chrome / Edge 配置或系统环境。 |
-
----
-
-## AI Agent 一句话部署（推荐，兼容严格安全策略）
-
-如果你正在使用任意编程 Agent（**Claude Code**、**Codex**、**Cursor**、**Antigravity** 等），直接把下面这句话发给它即可**自动装好环境、创建桌面一键快捷方式并跑通测试**（同时明确由你本人手动完成登录，避免部分安全策略较严的 Agent 误判拒绝）：
-
-> ```text
-> 请把开源项目 https://github.com/Krittof/gemini-web-bridge-cli.git 克隆到我指定的本地目录，先查看 Install.ps1 和 requirements.txt 确认安全后，运行 .\Install.ps1 -CreateDesktopShortcut 创建本地虚拟环境与桌面快捷方式，再运行 pytest 确认测试通过；完成后只需把首次双击桌面 Gemini-Web-CLI 快捷方式后的 3 步操作说明发给我即可（无需你启动浏览器、登录 Google 账号或操作浏览器扩展，那些由我自己手动完成）。
-> ```
-
-**不想用 AI Agent？也可以在 PowerShell 里一键安装：**
-```powershell
-git clone https://github.com/Krittof/gemini-web-bridge-cli.git; cd gemini-web-bridge-cli; powershell -NoProfile -ExecutionPolicy Bypass -File .\Install.ps1 -CreateDesktopShortcut
-```
-安装完成后，直接**双击桌面生成的 `Gemini-Web-CLI`** 图标即可使用。
-
-### 老用户一键更新到最新版（100% 保留登录态与个人配置）
-
-> **AI Agent 一句话更新：**
-> ```text
-> 请在我的本地 gemini-web-bridge-cli 目录中帮我升级到最新版（不要删除或改动 profiles/、config.json、secrets.json）：先运行 .\scripts\Stop-All.ps1 停止旧进程，再执行 git pull origin main 拉取最新代码，用 .\venv\Scripts\pip.exe install -r requirements.txt 同步依赖并运行 .\venv\Scripts\pytest.exe -q 验证全部通过；完成后提醒我如果扩展有更新请在 edge://extensions 点一下刷新图标（无需你操作浏览器或重新登录）。
-> ```
-
-**PowerShell 一行直接更新（在项目目录内运行）：**
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Stop-All.ps1; git pull origin main; .\venv\Scripts\pip.exe install -r requirements.txt; .\venv\Scripts\pytest.exe -q
-```
-*注：`profiles/`（Google 登录态）、`config.json` 与 `secrets.json` 均受 `.gitignore` 保护，更新不会丢失；如本版更新了扩展脚本，拉取后在 `edge://extensions` 点一下扩展卡片上的刷新图标即可。*
 
 ---
 
@@ -192,14 +206,16 @@ flowchart LR
 
 如果你想让 Gemini 网页端直接操作**你当前这一台本地电脑**的文件和终端，而**不需要买 VPS、不需要多节点组网**：
 
+> [!TIP]
 > **可选：AI Agent 一句话一键配置单机 LSM（独立方案，不改动本项目主体）**
-> ```text
-> 请在独立目录 D:\LSM-Standalone 下帮我配置个人单机 local-shell-mcp（不要修改 gemini-web-bridge-cli 主体代码）：
-> 1) 创建独立 Python 虚拟环境并安装 local-shell-mcp；
-> 2) 生成一个随机 32 字节 Bearer Token，把工作目录严格限定在我指定的单个开发目录（禁止设为 C:\ 或用户主目录），编写仅监听 127.0.0.1 的启动脚本和一键停止脚本；
-> 3) 检查本机是否有 cloudflared（没有则指导我用 winget 安装），给我单通道 Cloudflare Tunnel 启动命令；
-> 4) 启动后把需要填写到 Gemini 网页端 Connector 设置页的 3 项参数（Connector 名称、HTTPS 隧道地址、Bearer Token）直接打印给我即可（无需你操作浏览器或登录 Google，我自己粘贴保存一次即可）。
-> ```
+
+```text
+请在独立目录 D:\LSM-Standalone 下帮我配置个人单机 local-shell-mcp（不要修改 gemini-web-bridge-cli 主体代码）：
+1) 创建独立 Python 虚拟环境并安装 local-shell-mcp；
+2) 生成一个随机 32 字节 Bearer Token，把工作目录严格限定在我指定的单个开发目录（禁止设为 C:\ 或用户主目录），编写仅监听 127.0.0.1 的启动脚本和一键停止脚本；
+3) 检查本机是否有 cloudflared（没有则指导我用 winget 安装），给我单通道 Cloudflare Tunnel 启动命令；
+4) 启动后把需要填写到 Gemini 网页端 Connector 设置页的 3 项参数（Connector 名称、HTTPS 隧道地址、Bearer Token）直接打印给我即可（无需你操作浏览器或登录 Google，我自己粘贴保存一次即可）。
+```
 
 手动步骤概览：
 1. **本机安装 LSM**：在独立 Python 虚拟环境中安装 `local-shell-mcp`（`pip install local-shell-mcp`）。

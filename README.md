@@ -4,7 +4,50 @@
 
 # Gemini Web Bridge CLI
 
-> Turn your **Gemini Web subscription** (`https://gemini.google.com/app`) into a fast, modern, zero-API-cost local terminal CLI — complete with **Task autonomous mode**, **Thinking trajectory viewer**, **One-Dark syntax-highlighted streaming**, **invisible background browser execution**, **multi-account switching**, and **pluggable MCP Connectors** (such as `local-shell-mcp`).
+<p align="left">
+  <a href="https://github.com/Krittof/gemini-web-bridge-cli/releases/latest"><img src="https://img.shields.io/github/v/release/Krittof/gemini-web-bridge-cli?color=2563eb&label=Release" alt="Latest Release" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-22c55e" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-0ea5e9" alt="Windows 10/11" />
+  <img src="https://img.shields.io/badge/Python-3.10%2B-3b82f6" alt="Python 3.10+" />
+  <img src="https://img.shields.io/badge/OpenAI%20API-127.0.0.1%20Local-8b5cf6" alt="OpenAI Local Adapter" />
+  <img src="https://img.shields.io/badge/No%20Cookie%20Scraping-Not%20a%20Reverse%20Proxy-14b8a6" alt="Not a Reverse Proxy" />
+</p>
+
+> Turn your **Gemini Web subscription** (`https://gemini.google.com/app`) into a fast, modern, zero-API-cost local terminal CLI — complete with **`/goal` autonomous loops**, **Task mode**, **Thinking trajectory viewer**, **One-Dark syntax-highlighted streaming**, **invisible background browser execution**, **local OpenAI Chat adapter**, and **pluggable MCP Connectors**.
+
+---
+
+## One-Click Deployment for New Users
+
+> [!TIP]
+> **One-Sentence AI Agent Deployment (Policy-Friendly)** — Paste this into Claude Code, Codex, Cursor, or Antigravity to clone, install dependencies, create your Desktop shortcut, and verify `pytest`:
+
+```text
+Clone the open-source repo https://github.com/Krittof/gemini-web-bridge-cli.git into a local folder of my choice, inspect Install.ps1 and requirements.txt first, then run .\Install.ps1 -CreateDesktopShortcut to set up the local venv and Desktop shortcut, and verify pytest passes. When done, just print the 3-step guide for what I should do after double-clicking the Gemini-Web-CLI Desktop shortcut (do not launch a browser, sign into Google, or touch browser extensions — I will do that manually).
+```
+
+**Or install directly in PowerShell (no AI agent needed):**
+```powershell
+git clone https://github.com/Krittof/gemini-web-bridge-cli.git; cd gemini-web-bridge-cli; powershell -NoProfile -ExecutionPolicy Bypass -File .\Install.ps1 -CreateDesktopShortcut
+```
+Then simply **double-click `Gemini-Web-CLI`** on your Desktop to launch.
+
+---
+
+## One-Click Upgrade for Existing Users (Preserves Login & Config)
+
+> [!NOTE]
+> **One-Sentence AI Agent Upgrade** — Safely stops old processes, pulls latest `main`, syncs dependencies, and verifies `pytest` without touching `profiles/`, `config.json`, or `secrets.json`:
+
+```text
+Upgrade my existing local gemini-web-bridge-cli folder to the latest version without touching profiles/, config.json, or secrets.json: run .\scripts\Stop-All.ps1 first, then git pull origin main, sync dependencies via .\venv\Scripts\pip.exe install -r requirements.txt, and verify .\venv\Scripts\pytest.exe -q passes. Remind me afterward to click Reload on the extension card in edge://extensions if extension files changed (do not open a browser or sign into Google).
+```
+
+**Or upgrade directly in PowerShell (inside the project folder):**
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Stop-All.ps1; git pull origin main; .\venv\Scripts\pip.exe install -r requirements.txt; .\venv\Scripts\pytest.exe -q
+```
+*Note: If extension scripts were updated, click the Reload icon on the extension card in `edge://extensions` once.*
 
 ---
 
@@ -25,35 +68,6 @@
 | **Modern Terminal UX** | Zero-flicker character-by-character streaming, **One-Dark 24-bit syntax highlighting** for code blocks, `/` interactive autocomplete menu, built-in **`?` quick-guide box**, pinned bottom status bar (stays visible even while streaming), `Ctrl+T` multi-turn Thinking Trajectory viewer, `F2` trace visibility toggle, and **`Ctrl+C` real web Stop interruption**. |
 | **100% Invisible Background Browser** | On Windows, the dedicated browser runs off-screen with `WS_EX_TOOLWINDOW` — hidden from **both** desktop and Taskbar while remaining **100% unthrottled**. Show/hide anytime via `/browser`, and closing the CLI automatically shuts down all bridge and browser processes cleanly. |
 | **Zero Global Side Effects** | Everything lives inside this project directory (`venv/`, `profiles/`, `secrets.json`, `logs/`). Never touches your personal Chrome/Edge profile or global system configs. |
-
----
-
-## One-Sentence AI Agent Deployment (Policy-Friendly)
-
-Already using a coding agent (**Claude Code**, **Codex**, **Cursor**, **Antigravity**, etc.)? Paste this single sentence so the agent installs the virtualenv, creates your one-click Desktop shortcut, verifies `pytest`, and hands you the 3-step manual sign-in instructions (without asking the agent to sign into Google or modify browser internals, which avoids false-positive refusals in strict agents):
-
-> ```text
-> Clone the open-source repo https://github.com/Krittof/gemini-web-bridge-cli.git into a local folder of my choice, inspect Install.ps1 and requirements.txt first, then run .\Install.ps1 -CreateDesktopShortcut to set up the local venv and Desktop shortcut, and verify pytest passes. When done, just print the 3-step guide for what I should do after double-clicking the Gemini-Web-CLI Desktop shortcut (do not launch a browser, sign into Google, or touch browser extensions — I will do that manually).
-> ```
-
-**Or install directly in PowerShell (no AI agent needed):**
-```powershell
-git clone https://github.com/Krittof/gemini-web-bridge-cli.git; cd gemini-web-bridge-cli; powershell -NoProfile -ExecutionPolicy Bypass -File .\Install.ps1 -CreateDesktopShortcut
-```
-Then simply **double-click `Gemini-Web-CLI`** on your Desktop to launch.
-
-### One-Click Upgrade for Existing Users (Preserves Login & Config)
-
-> **One-Sentence AI Agent Upgrade:**
-> ```text
-> Upgrade my existing local gemini-web-bridge-cli folder to the latest version without touching profiles/, config.json, or secrets.json: run .\scripts\Stop-All.ps1 first, then git pull origin main, sync dependencies via .\venv\Scripts\pip.exe install -r requirements.txt, and verify .\venv\Scripts\pytest.exe -q passes. Remind me afterward to click Reload on the extension card in edge://extensions if extension files changed (do not open a browser or sign into Google).
-> ```
-
-**Or upgrade directly in PowerShell (inside the project folder):**
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Stop-All.ps1; git pull origin main; .\venv\Scripts\pip.exe install -r requirements.txt; .\venv\Scripts\pytest.exe -q
-```
-*Note: Your Google session (`profiles/`), `config.json`, and `secrets.json` are gitignored and never overwritten. If extension scripts were updated, click the Reload icon on the extension card in `edge://extensions` once.*
 
 ---
 
@@ -192,14 +206,16 @@ This bridge is **not locked** to `local-shell-mcp` — it works with **any** MCP
 
 If you want Gemini Web to read/edit files and run commands on **your own PC only** (without setting up a VPS or multi-node mesh):
 
+> [!TIP]
 > **Optional: One-Sentence AI Agent Setup for Single-Machine LSM (Standalone — Does Not Modify Core Bridge)**
-> ```text
-> Set up a standalone personal local-shell-mcp installation in D:\LSM-Standalone (do not modify the gemini-web-bridge-cli repository):
-> 1) Create an isolated Python virtualenv and install local-shell-mcp;
-> 2) Generate a random 32-byte Bearer Token, restrict LOCAL_SHELL_MCP_WORKSPACE_ROOT strictly to a single dev folder I specify (never C:\ or my user home), and create start/stop scripts bound only to 127.0.0.1;
-> 3) Check if cloudflared is installed (or show me the winget install command) and give me a single-port Cloudflare Tunnel start command;
-> 4) Print the 3 values I need to paste once into Gemini Web's Connector settings (Connector Name, HTTPS Tunnel URL, Bearer Token) — do not launch a browser or sign into Google.
-> ```
+
+```text
+Set up a standalone personal local-shell-mcp installation in D:\LSM-Standalone (do not modify the gemini-web-bridge-cli repository):
+1) Create an isolated Python virtualenv and install local-shell-mcp;
+2) Generate a random 32-byte Bearer Token, restrict LOCAL_SHELL_MCP_WORKSPACE_ROOT strictly to a single dev folder I specify (never C:\ or my user home), and create start/stop scripts bound only to 127.0.0.1;
+3) Check if cloudflared is installed (or show me the winget install command) and give me a single-port Cloudflare Tunnel start command;
+4) Print the 3 values I need to paste once into Gemini Web's Connector settings (Connector Name, HTTPS Tunnel URL, Bearer Token) — do not launch a browser or sign into Google.
+```
 
 Manual steps overview:
 1. **Install `local-shell-mcp`** in a dedicated local Python virtualenv (`pip install local-shell-mcp`).
