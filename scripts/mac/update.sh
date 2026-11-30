@@ -103,7 +103,7 @@ fi
 echo "[Update] Preserved profiles/, config.json, secrets.json, goals/, and handoffs/."
 if printf '%s\n' "$CHANGED_FILES" | grep -q "^extension/"; then
   echo ""
-  echo "[Update] IMPORTANT: extension/ files were updated!"
-  echo "  Open edge://extensions (or chrome://extensions) and click the Reload icon on the extension card."
+  echo "[Update] NOTE: extension/ files were updated!"
+  echo "  After starting CLI, type '/reload' to hot-reload the extension (or click Reload in edge://extensions)."
 fi
 echo "[Update] Done! Launch via ./scripts/mac/launch-all.sh or double-click '启动-Gemini网页CLI.command'."

@@ -93,7 +93,11 @@
       toastSelectModel: '请先选择一个模型',
       updateAvailable: (latest, cur) => `✦ 发现新版本 v${latest}（当前 v${cur}）· 在 CLI 输入 /update 安全升级`,
       updateReleaseNotes: '查看更新日志',
-      extOutdated: (ver, minVer) => `⚠ 扩展版本 (${ver}) 低于桥接要求 (v${minVer})，请在 edge://extensions 点击刷新扩展图标。`,
+      extOutdated: (ver, minVer) => `⚠ 扩展版本 (${ver}) 低于要求 (v${minVer})`,
+      btnReloadExt: '↻ 一键刷新扩展',
+      btnReloadingExt: '刷新中...',
+      toastExtReloaded: (v) => `扩展已热重载 (v${v})`,
+      toastExtReloadFailed: '扩展热重载失败，请在 edge://extensions 手动刷新',
     },
     en: {
       title: 'Gemini Web Bridge',
@@ -186,7 +190,11 @@
       toastSelectModel: 'Select a model first',
       updateAvailable: (latest, cur) => `✦ New version v${latest} available (current v${cur}) · run /update in CLI`,
       updateReleaseNotes: 'Release notes',
-      extOutdated: (ver, minVer) => `⚠ Extension (${ver}) is older than required (v${minVer}). Click Reload in edge://extensions.`,
+      extOutdated: (ver, minVer) => `⚠ Extension (${ver}) is older than v${minVer}`,
+      btnReloadExt: '↻ Reload Extension',
+      btnReloadingExt: 'Reloading...',
+      toastExtReloaded: (v) => `Extension reloaded (${v})`,
+      toastExtReloadFailed: 'Reload failed; please click Reload in edge://extensions',
     },
   };
 
@@ -773,7 +781,33 @@
         const msg = typeof tr('extOutdated') === 'function'
           ? tr('extOutdated')(st.extension.version || '?', st.min_extension_version || '')
           : 'Extension outdated';
-        extEl.textContent = msg;
+        extEl.innerHTML = '';
+        const span = document.createElement('span');
+        span.textContent = msg;
+        const btn = document.createElement('button');
+        btn.className = 'notice-btn';
+        btn.textContent = tr('btnReloadExt');
+        btn.onclick = async () => {
+          btn.disabled = true;
+          btn.textContent = tr('btnReloadingExt');
+          try {
+            const res = await api('/api/extension/reload', { method: 'POST' });
+            if (res && res.ok && res.reconnected) {
+              toast(typeof tr('toastExtReloaded') === 'function' ? tr('toastExtReloaded')(res.new_version || '') : 'Reloaded');
+              api('/api/state').then(renderState).catch(() => {});
+            } else {
+              toast((res && res.error) || tr('toastExtReloadFailed'));
+              btn.disabled = false;
+              btn.textContent = tr('btnReloadExt');
+            }
+          } catch (e) {
+            toast(tr('toastExtReloadFailed'));
+            btn.disabled = false;
+            btn.textContent = tr('btnReloadExt');
+          }
+        };
+        extEl.appendChild(span);
+        extEl.appendChild(btn);
         extEl.classList.remove('hidden');
       } else {
         extEl.classList.add('hidden');

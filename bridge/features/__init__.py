@@ -57,6 +57,7 @@ V11_SLASH_COMMANDS = [
     ("/init", "扫描当前项目生成 GEMINI.md 持久记忆文件 (/init [--force])"),
     ("/memory", "查看或开关当前目录 GEMINI.md/AGENTS.md 自动注入 (/memory [on|off])"),
     ("/commands", "列出当前加载的自定义斜杠命令 (.gemini-bridge/commands/*.md)"),
+    ("/reload", "一键热重载浏览器扩展 (无需打开 edge://extensions)"),
     ("/update", "检查并安全升级至最新版，保留登录态与配置 (/update [--check])"),
 ]
 

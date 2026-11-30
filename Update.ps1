@@ -83,8 +83,8 @@ try {
     Write-Host "[Update] Preserved profiles/, config.json, secrets.json, goals/, and handoffs/." -ForegroundColor Green
     if ($extChanged) {
         Write-Host ""
-        Write-Host "[Update] IMPORTANT: extension/ files were updated!" -ForegroundColor Yellow
-        Write-Host "  Open edge://extensions (or chrome://extensions) and click the Reload icon on the extension card." -ForegroundColor Yellow
+        Write-Host "[Update] NOTE: extension/ files were updated!" -ForegroundColor Yellow
+        Write-Host "  After starting CLI, type '/reload' to hot-reload the extension (or click Reload in edge://extensions)." -ForegroundColor Yellow
     }
     Write-Host "[Update] Done! Launch Gemini Web Bridge CLI via 一键启动-Gemini网页CLI.cmd or your Desktop shortcut." -ForegroundColor Green
 } finally {

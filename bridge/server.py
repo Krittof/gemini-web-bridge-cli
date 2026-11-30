@@ -1546,7 +1546,7 @@ async def extension_websocket(ws: WebSocket) -> None:
                 await state.broadcast_companion({"type": "STATE", "state": state.snapshot()})
                 continue
 
-            if mtype in {"MODELS_LIST", "THINKING_RESULT", "CHAT_MODE_RESULT", "CONVERSATIONS_LIST", "CONVERSATION_OPENED", "STOP_TURN_RESULT", "DOM_INSPECT_RESULT", "NEW_CHAT_DONE", "UPLOAD_RESULT", "COMMAND_ERROR"}:
+            if mtype in {"MODELS_LIST", "THINKING_RESULT", "CHAT_MODE_RESULT", "CONVERSATIONS_LIST", "CONVERSATION_OPENED", "STOP_TURN_RESULT", "DOM_INSPECT_RESULT", "NEW_CHAT_DONE", "UPLOAD_RESULT", "RELOAD_ACK", "COMMAND_ERROR"}:
                 if mtype == "MODELS_LIST":
                     if msg.get("activeModel"):
                         conn.active_model = str(msg["activeModel"])
@@ -1639,6 +1639,71 @@ async def api_update_check(force: bool = False) -> JSONResponse:
         force=force,
     )
     return JSONResponse(res.to_dict())
+
+
+@app.post("/api/extension/reload")
+async def api_reload_extension() -> JSONResponse:
+    ext = state.get_active_extension()
+    if not ext:
+        raise HTTPException(status_code=503, detail="No Gemini browser extension connected.")
+    old_client_id = ext.client_id
+    old_version = ext.version
+    try:
+        resp = await state.send_ext_request(ext, {"type": "RELOAD_EXTENSION"}, timeout_s=5.0)
+    except Exception as exc:
+        return JSONResponse(
+            {
+                "ok": False,
+                "reloaded": False,
+                "reconnected": False,
+                "old_version": old_version,
+                "new_version": "",
+                "error": f"扩展重载请求失败或超时: {exc}（可手动在 edge://extensions 点击刷新）",
+            }
+        )
+    if not resp.get("ok"):
+        return JSONResponse(
+            {
+                "ok": False,
+                "reloaded": False,
+                "reconnected": False,
+                "old_version": old_version,
+                "new_version": "",
+                "error": str(resp.get("error") or "Extension rejected reload request."),
+            }
+        )
+
+    deadline = time.monotonic() + 10.0
+    reconnected = None
+    while time.monotonic() < deadline:
+        await asyncio.sleep(0.2)
+        cur = state.get_active_extension()
+        if cur is not None and cur.client_id != old_client_id and cur.version and cur.version != "unknown":
+            reconnected = cur
+            break
+
+    if reconnected is not None:
+        await state.broadcast_companion({"type": "STATE", "state": state.snapshot()})
+        return JSONResponse(
+            {
+                "ok": True,
+                "reloaded": True,
+                "reconnected": True,
+                "old_version": old_version,
+                "new_version": reconnected.version,
+                "extension_outdated": is_extension_outdated(reconnected.version, MIN_EXTENSION_VERSION),
+            }
+        )
+    return JSONResponse(
+        {
+            "ok": True,
+            "reloaded": True,
+            "reconnected": False,
+            "old_version": old_version,
+            "new_version": "",
+            "error": "已触发扩展重载，但 10 秒内尚未检测到重连；请稍等数秒或检查扩展页。",
+        }
+    )
 
 
 @app.get("/api/state")

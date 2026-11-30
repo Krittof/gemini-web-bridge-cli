@@ -422,7 +422,7 @@ def run_safe_update(
         lines.append("已自动同步更新 Python 依赖 (requirements.txt)。")
     if ext_changed:
         lines.append(
-            "注意：本次更新包含浏览器扩展 (extension/) 改动，请打开 edge://extensions（或 chrome://extensions）点击扩展卡片上的「刷新」图标。"
+            "注意：本次更新包含浏览器扩展 (extension/) 改动，输入 /reload 即可在 CLI 内一键热重载（或在 edge://extensions 点刷新）。"
         )
     lines.append("请输入 /exit 退出并重新启动 CLI 以加载新版本。")
 

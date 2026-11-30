@@ -401,4 +401,21 @@ code {
   background: rgba(234, 179, 8, 0.14);
   border: 1px solid rgba(234, 179, 8, 0.45);
   color: #fef08a;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
+.notice-btn {
+  flex-shrink: 0;
+  background: rgba(234, 179, 8, 0.25);
+  border: 1px solid rgba(234, 179, 8, 0.65);
+  color: #fef9c3;
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.notice-btn:hover { background: rgba(234, 179, 8, 0.42); }
+.notice-btn:disabled { opacity: 0.6; cursor: wait; }

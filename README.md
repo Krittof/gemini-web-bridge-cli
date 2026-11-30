@@ -54,7 +54,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Stop-All.ps1; git 
 ```bash
 ./scripts/mac/update.sh
 ```
-*Note: Starting in v1.3.0, CLI & `/ui` perform a lightweight, 24h-cached, read-only GitHub Releases check (disable anytime via `"check_updates": false` in `config.json` or `GWB_NO_UPDATE_CHECK=1`) and warn you if your browser extension needs a one-click Reload in `edge://extensions` / `chrome://extensions`.*
+*Note: Starting in v1.3.0, CLI & `/ui` perform a lightweight, 24h-cached, read-only GitHub Releases check (disable anytime via `"check_updates": false` in `config.json` or `GWB_NO_UPDATE_CHECK=1`). When the browser extension needs a reload, simply run **`/reload`** inside the CLI (or click the reload button in `/ui`) — no need to open `edge://extensions`!*
 
 ---
 
@@ -163,7 +163,8 @@ Want Gemini Web to read/edit files and run commands on your PC like a full codin
 | **`/checkpoint`** | Safety | Non-destructive Git snapshots (`/checkpoint save [note]`, `list`, `restore <id>`); auto-created before `/goal` runs |
 | **`/init`** / **`/memory`** | Memory | `/init` scaffolds `GEMINI.md`; first turn auto-loads `GEMINI.md`/`AGENTS.md` (`/memory on\|off`) |
 | **`/commands`** | Custom | Auto-loads custom slash commands from `<cwd>/.gemini-bridge/commands/*.md` with `$ARGUMENTS` expansion |
-| **`/update`** | Updates | Check GitHub Releases (`/update --check`) or safely fast-forward upgrade (`git pull --ff-only`) while preserving login & config |
+| **`/reload`** | Updates | Hot-reload the browser extension from disk (`chrome.runtime.reload`) without opening `edge://extensions` |
+| **`/update`** | Updates | Check GitHub Releases (`/update --check`) or safely fast-forward upgrade (`git pull --ff-only`, auto-reloads extension when changed) |
 | **`@file:<path>`** / **`@git`** | Context | Inject local source files or `git status + diff` directly into prompts — **works without MCP** |
 | **`?`** / **`/help`** | Help | Open the built-in beginner Quick Guide box & full command table |
 | **`/history`** (or `/resume`) | Sessions | List your 25 most recent Gemini Web chats; `/history 2` or `/resume <keyword>` switches to & continues that chat |

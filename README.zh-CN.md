@@ -54,7 +54,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Stop-All.ps1; git 
 ```bash
 ./scripts/mac/update.sh
 ```
-*注：从 v1.3.0 起，CLI 与伴生窗 `/ui` 会在后台做轻量的 24 小时缓存只读版本检查（可在 `config.json` 设 `"check_updates": false` 或环境变量 `GWB_NO_UPDATE_CHECK=1` 彻底关闭），并在浏览器扩展版本滞后时主动提醒你去 `edge://extensions` 点一下刷新图标。*
+*注：从 v1.3.0 起，CLI 与伴生窗 `/ui` 会在后台做轻量的 24 小时缓存只读版本检查（可在 `config.json` 设 `"check_updates": false` 或环境变量 `GWB_NO_UPDATE_CHECK=1` 彻底关闭）；遇到扩展需要更新时，直接在 CLI 输入 **`/reload`**（或在 `/ui` 提示条点「一键刷新扩展」）即可热重载，无需手动打开 `edge://extensions`。*
 
 ---
 
@@ -163,7 +163,8 @@ cd gemini-web-bridge-cli
 | **`/checkpoint`** | 快照 | 非侵入 Git 安全快照管理（`/checkpoint save [备注]`、`list`、`restore <id>`）；`/goal` 启动前默认自动打快照 |
 | **`/init`** / **`/memory`** | 记忆 | `/init` 扫描仓库生成 `GEMINI.md`；新会话首轮自动加载 `GEMINI.md`/`AGENTS.md`（可用 `/memory on\|off` 开关） |
 | **`/commands`** | 扩展 | 自动加载 `<当前目录>/.gemini-bridge/commands/*.md` 自定义斜杠命令（支持 `$ARGUMENTS` 参数替换），实时注册到 `/` 菜单 |
-| **`/update`** | 升级 | 检查 GitHub 最新版（`/update --check`）或安全快速前进升级（`git pull --ff-only`），完整保留登录态与配置 |
+| **`/reload`** | 升级 | 一键热重载浏览器扩展（调用 `chrome.runtime.reload`），无需打开 `edge://extensions` |
+| **`/update`** | 升级 | 检查 GitHub 最新版（`/update --check`）或安全快速前进升级（扩展有改动时自动 `/reload`），完整保留登录态与配置 |
 | **`@file:<路径>`** / **`@git`** | 上下文 | **无需 MCP** 即可在对话中直接注入本地源码文件（含空格加引号）或当前 `git status + diff` |
 | **`?`** / **`/help`** | 帮助 | 弹出新手 4 步速览提示框与全部指令说明表 |
 | **`/history`**（或 `/resume`） | 会话 | 列出网页端最近 25 条历史会话；`/history 2` 或 `/resume <关键词>` 切换并续接历史对话 |

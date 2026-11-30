@@ -256,3 +256,103 @@ def test_cli_banner_and_router_update_command(tmp_path: Path, monkeypatch: pytes
     assert handled is True
     assert prompt is None
     assert "已关闭" in console2.export_text()
+
+
+def test_api_extension_reload_and_cli_reload_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+    import time
+
+    srv.state.extensions.clear()
+    token = srv.state.token
+
+    with TestClient(srv.app) as client:
+        # 1) Offline returns 503
+        r_off = client.post("/api/extension/reload")
+        assert r_off.status_code == 503
+
+        # 2) Connected mock extension receives RELOAD_EXTENSION, ACKs, disconnects & reconnects with 1.3.7-bridge
+        reloaded_event = threading.Event()
+        ws_url = f"/ws/extension?token={token}&profileId={srv.state.active_profile_id()}"
+
+        def mock_ext_lifecycle() -> None:
+            with client.websocket_connect(ws_url) as ws1:
+                ws1.send_json(
+                    {
+                        "type": "HELLO",
+                        "clientId": "ext_old_1",
+                        "version": "1.3.3-bridge",
+                        "profileId": srv.state.active_profile_id(),
+                    }
+                )
+                msg = ws1.receive_json()
+                assert msg["type"] == "RELOAD_EXTENSION"
+                ws1.send_json({"type": "RELOAD_ACK", "requestId": msg["requestId"], "ok": True})
+            # Simulate extension restarting and reconnecting with new version
+            time.sleep(0.05)
+            with client.websocket_connect(ws_url) as ws2:
+                ws2.send_json(
+                    {
+                        "type": "HELLO",
+                        "clientId": "ext_new_2",
+                        "version": f"{MIN_EXTENSION_VERSION}-bridge",
+                        "profileId": srv.state.active_profile_id(),
+                    }
+                )
+                reloaded_event.wait(timeout=5.0)
+
+        t = threading.Thread(target=mock_ext_lifecycle, daemon=True)
+        t.start()
+        deadline = time.time() + 3.0
+        while time.time() < deadline:
+            ext = srv.state.get_active_extension()
+            if ext and ext.version == "1.3.3-bridge":
+                break
+            time.sleep(0.05)
+
+        r_rel = client.post("/api/extension/reload")
+        reloaded_event.set()
+        t.join(timeout=3.0)
+
+        assert r_rel.status_code == 200
+        body = r_rel.json()
+        assert body["ok"] is True
+        assert body["reloaded"] is True
+        assert body["reconnected"] is True
+        assert body["old_version"] == "1.3.3-bridge"
+        assert body["new_version"] == f"{MIN_EXTENSION_VERSION}-bridge"
+        assert body["extension_outdated"] is False
+
+    # 3) Test CLI /reload command formatting via FeatureRouter
+    class FakeResp:
+        status_code = 200
+
+        def json(self) -> Dict[str, Any]:
+            return {
+                "ok": True,
+                "reloaded": True,
+                "reconnected": True,
+                "old_version": "1.3.3-bridge",
+                "new_version": f"{MIN_EXTENSION_VERSION}-bridge",
+            }
+
+    class FakeClient:
+        def post(self, url: str, timeout: float = 18.0) -> FakeResp:
+            assert url.endswith("/api/extension/reload")
+            return FakeResp()
+
+    router = FeatureRouter(project_root=tmp_path, cwd=tmp_path)
+    console3 = Console(record=True)
+    handled, prompt = router.handle_command(
+        "/reload",
+        console3,
+        FakeClient(),  # type: ignore[arg-type]
+        "http://127.0.0.1:18765",
+        lambda _p: (0, ""),
+        lambda: {},
+    )
+    assert handled is True
+    assert prompt is None
+    out_txt = console3.export_text()
+    assert "1.3.3-bridge" in out_txt
+    assert f"{MIN_EXTENSION_VERSION}-bridge" in out_txt
+

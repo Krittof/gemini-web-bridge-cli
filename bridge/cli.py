@@ -237,7 +237,7 @@ def print_banner(console: Console, base_url: str, st: Optional[Dict[str, Any]]) 
     if (st or {}).get("extension_connected") and is_extension_outdated(ext.get("version"), MIN_EXTENSION_VERSION):
         console.print(
             f"  [bold #eab308]⚠ 浏览器扩展版本 ({ext.get('version')}) 低于要求 (v{MIN_EXTENSION_VERSION})[/]"
-            "[#94a3b8]，请打开 edge://extensions（或 chrome://extensions）点击刷新扩展。[/]"
+            "[#94a3b8] · 输入 [/][bold #60a5fa]/reload[/][#94a3b8] 一键热重载扩展（或在 edge://extensions 点刷新）[/]"
         )
     console.print()
 

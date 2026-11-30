@@ -206,8 +206,12 @@ class FeatureRouter:
             self._handle_goal(arg, console, client, base_url, send_turn, fetch_state)
             return True, None
 
+        if cmd == "/reload":
+            self._handle_reload_extension(console, client, base_url)
+            return True, None
+
         if cmd == "/update":
-            self._handle_update(arg, console, fetch_state)
+            self._handle_update(arg, console, client, base_url, fetch_state)
             return True, None
 
         # Check user-defined custom slash commands
@@ -253,7 +257,44 @@ class FeatureRouter:
             tbl.add_row(cp.checkpoint_id, cp.commit_hash[:8], cp.created_at, cp.note)
         console.print(tbl)
 
-    def _handle_update(self, arg: str, console: Console, fetch_state: FetchStateCallback) -> None:
+    def _handle_reload_extension(
+        self,
+        console: Console,
+        client: Optional[httpx.Client],
+        base_url: str,
+    ) -> bool:
+        if client is None or not base_url:
+            console.print("[#eab308]桥接客户端未就绪，请稍后重试或手动在 edge://extensions 点击刷新。[/]")
+            return False
+        console.print("[#60a5fa]正在向浏览器扩展发送热重载指令 (chrome.runtime.reload)...[/]")
+        try:
+            r = client.post(f"{base_url}/api/extension/reload", timeout=18.0)
+            if r.status_code == 503:
+                console.print("[#eab308]当前未检测到已连接的浏览器扩展，请先确认专用浏览器已打开并登录 Gemini。[/]")
+                return False
+            data = r.json() if r.status_code == 200 else {}
+            if data.get("ok") and data.get("reconnected"):
+                old_v = data.get("old_version") or "?"
+                new_v = data.get("new_version") or "?"
+                console.print(f"[bold #22c55e]✓ 浏览器扩展已热重载并重连 ({old_v} -> {new_v})[/]")
+                return True
+            if data.get("ok"):
+                console.print(f"[#eab308]{data.get('error') or '已发送重载指令，等待扩展重新连接。'}[/]")
+                return True
+            console.print(f"[#eab308]{data.get('error') or f'扩展热重载失败 (HTTP {r.status_code})'}[/]")
+            return False
+        except Exception as exc:
+            console.print(f"[#eab308]扩展热重载失败: {exc}（可手动在 edge://extensions 点击刷新）[/]")
+            return False
+
+    def _handle_update(
+        self,
+        arg: str,
+        console: Console,
+        client: Optional[httpx.Client],
+        base_url: str,
+        fetch_state: FetchStateCallback,
+    ) -> None:
         tokens = set(arg.lower().split()) if arg else set()
         st = fetch_state() or {}
         cfg = st.get("config") if isinstance(st.get("config"), dict) else None
@@ -287,6 +328,8 @@ class FeatureRouter:
             return
         style = "#22c55e" if out.updated else "#94a3b8"
         console.print(f"[{style}]{out.message}[/]")
+        if out.updated and out.extension_changed and client is not None and base_url:
+            self._handle_reload_extension(console, client, base_url)
 
     def _handle_plan(
         self,

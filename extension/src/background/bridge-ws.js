@@ -213,7 +213,7 @@
       lastTabInfo.tabId = tab.id;
       lastTabInfo.url = tab.url || lastTabInfo.url;
       try {
-        tabStatus = await sendTabMessage(tab.id, { type: 'BRIDGE_DOM_STATUS' });
+        tabStatus = await ensureContentScriptAndSend(tab, { type: 'BRIDGE_DOM_STATUS' });
         if (tabStatus && tabStatus.ok) {
           if (tabStatus.activeModel) lastTabInfo.activeModel = tabStatus.activeModel;
           if (tabStatus.thinkingLevel !== undefined) lastTabInfo.thinkingLevel = tabStatus.thinkingLevel;
@@ -446,6 +446,12 @@
       return;
     }
 
+    if (type === 'RELOAD_EXTENSION') {
+      wsSend({ type: 'RELOAD_ACK', requestId: msg.requestId || null, ok: true });
+      setTimeout(function () { chrome.runtime.reload(); }, 150);
+      return;
+    }
+
     const tab = await findGeminiTab(type === 'NEW_CHAT' || type === 'SEND_PROMPT');
     if (!tab || !tab.id) {
       if (msg.turnId) {
@@ -663,9 +669,6 @@
           ok: !!(resp && resp.ok),
           clickedStop: !!(resp && resp.clickedStop)
         });
-      } else if (type === 'RELOAD_EXTENSION') {
-        wsSend({ type: 'RELOAD_ACK', requestId: msg.requestId || null, ok: true });
-        setTimeout(function () { chrome.runtime.reload(); }, 150);
       } else if (type === 'INSPECT_DOM') {
         const resp = await ensureContentScriptAndSend(tab, {
           type: 'BRIDGE_INSPECT_DOM',
