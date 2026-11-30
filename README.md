@@ -95,11 +95,13 @@ Opened only when you type `/ui` in the CLI — manage multiple Google accounts, 
 ## Beginner Step-by-Step Guide
 
 ### Prerequisites
-- **Windows 10/11** (PowerShell 5.1+)
-- **Python 3.10+** (tested on Python 3.12)
-- **Microsoft Edge** (pre-installed on Windows, recommended) or **Google Chrome**
+- **Windows 10/11** (PowerShell 5.1+) or **macOS** (Apple Silicon / Intel, `bash`/`zsh`)
+- **Python 3.10+** (tested on Python 3.12+)
+- **Microsoft Edge** (recommended) or **Google Chrome**
 
 ### Step 1: Install (1 Command)
+
+**Windows (PowerShell):**
 ```powershell
 git clone https://github.com/Krittof/gemini-web-bridge-cli.git gemini-web-bridge-cli
 cd gemini-web-bridge-cli
@@ -107,12 +109,23 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Install.ps1 -CreateDesktop
 ```
 This creates a local `venv`, installs dependencies from `requirements.txt`, copies `config.example.json` → `config.json`, and places a launcher shortcut on your Desktop.
 
+**macOS (Terminal):**
+```bash
+git clone https://github.com/Krittof/gemini-web-bridge-cli.git gemini-web-bridge-cli
+cd gemini-web-bridge-cli
+./install.sh --create-desktop-shortcut
+```
+This sets up `venv/`, clears Gatekeeper quarantine flags on the launchers, and optionally creates a `Gemini-Web-CLI.command` launcher on your Desktop. Launch via `./scripts/mac/launch-all.sh` or double-click **`启动-Gemini网页CLI.command`** in Finder (and **`停止全部.command`** to stop all background processes).
+
 ### Step 2: One-Time Login & Extension Setup
-1. Double-click **`一键启动-Gemini网页CLI.cmd`** (or your Desktop shortcut `Gemini-Web-CLI.lnk`).
-2. Inside the CLI, type **`/browser`** and press `Enter` — the dedicated Edge window appears on screen.
+1. **Windows**: Double-click **`一键启动-Gemini网页CLI.cmd`** (or your Desktop shortcut `Gemini-Web-CLI.lnk`).
+   **macOS**: Run **`./scripts/mac/launch-all.sh`** or double-click **`启动-Gemini网页CLI.command`** in Finder.
+2. Inside the CLI, type **`/browser`** and press `Enter` — the dedicated Edge/Chrome window appears on screen.
 3. Sign into your Google account at `https://gemini.google.com/app`.
-4. Open a new tab to **`edge://extensions`** (or `chrome://extensions`), turn on **Developer Mode**, click **Load unpacked**, and select the bundled **`extension`** folder inside this repository. *(Already bundles both the Gemini Web bridge and `Always Allow` auto-confirmation into one extension — one-time only, persists permanently across restarts.)*
+4. Open a new tab to **`edge://extensions`** (or `chrome://extensions`), turn on **Developer Mode**, click **Load unpacked**, and select the bundled **`extension`** folder inside this repository. *(Already bundles both the Gemini Web bridge and `Always Allow` auto-confirmation into one extension — one-time only, persists permanently across restarts. Note: Chrome 137+ ignores `--load-extension`, so manual one-time loading in `chrome://extensions` is required when using Chrome.)*
 5. Back in the CLI, type **`/browser`** again to hide the browser silently into the background.
+   - **macOS Permissions & Behavior**: On macOS, `/browser` show/hide uses AppleScript (`System Events`) matched strictly by the isolated browser PID (note: hiding hides the window while the Dock icon remains visible per macOS behavior). If prompted, grant **Accessibility** and **Automation (System Events)** permissions to your terminal app (`Terminal` / `iTerm2`) or Python in **System Settings → Privacy & Security**.
+   - **macOS Terminal Hotkeys & Drag-and-Drop**: Use `Ctrl+O` (or `Fn+F2`) to cycle trace visibility, `Option+Enter` / `Esc+Enter` / `Ctrl+J` for multi-line input, and drag files/images directly from Finder after `@img:` or `@file:` (escaped spaces like `\ ` are parsed automatically).
 
 ### Step 3: Start Using Immediately (Zero MCP Required)
 - Out of the box (without configuring any MCP tool), you can already chat in **Task** or **Chat** mode, switch models/thinking levels, run `/web` Google Search, attach `@img:` images, switch past chats via `/history`, roll over long sessions via `/handoff`, and view live official quota in the bottom bar.
@@ -252,7 +265,8 @@ Beyond the built-in TUI CLI, the bridge also exposes a **local-only (`127.0.0.1`
 
 Each Google account uses an isolated profile folder (`profiles/<id>/`) with independent cookies, MCP bindings, and usage ledgers:
 - **GUI**: Run `/ui` → click **`+ Add`** (e.g. `work`) → select it → click **`Switch`**.
-- **CLI**: `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Switch-Profile.ps1 -Profile work -Label "Work Account"`.
+- **CLI (Windows)**: `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Switch-Profile.ps1 -Profile work -Label "Work Account"`.
+- **CLI (macOS)**: `./scripts/mac/switch-profile.sh --profile work --label "Work Account"`.
 
 ---
 

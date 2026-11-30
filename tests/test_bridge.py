@@ -15,6 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from bridge import server as srv
+from bridge.features.context_inject import expand_prompt_mentions
 from bridge.gemini_sse import (
     estimate_tokens,
     extract_latest_user_turn,
@@ -75,6 +76,45 @@ def test_token_estimation_and_directives(tmp_path: Path) -> None:
     assert parse_slash_directive("plain message").command is None
 
 
+def test_user_image_directives_do_not_scan_attached_source(tmp_path: Path) -> None:
+    screenshot = tmp_path / "shot.png"
+    screenshot.write_bytes(base64.b64decode(TINY_PNG_B64))
+    source = 'def help_text():\n    return "Use @img:missing.png to attach an image"\n'
+    (tmp_path / "cli.py").write_text(source, encoding="utf-8")
+    prompt = expand_prompt_mentions(
+        f'@file:cli.py @img:"{screenshot}" 看一下这个', tmp_path
+    ).prompt
+
+    parsed = extract_latest_user_turn(
+        {"contents": [{"role": "user", "parts": [{"text": prompt}]}]}
+    )
+
+    assert parsed.image_errors == []
+    assert [image["filename"] for image in parsed.images] == ["shot.png"]
+    assert parsed.text.startswith("`cli.py` 看一下这个\n")
+    assert source in parsed.text
+
+
+def test_unknown_home_user_in_attachment_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    unknown_home = "~gemini_bridge_test_nonexistent_user"
+    literal_home = tmp_path / unknown_home
+    literal_home.mkdir()
+    (literal_home / "source.py").write_text("local relative file", encoding="utf-8")
+    (literal_home / "image.png").write_bytes(base64.b64decode(TINY_PNG_B64))
+    file_prompt = f"Read @file:{unknown_home}/source.py"
+    result = expand_prompt_mentions(file_prompt, tmp_path)
+    assert result.prompt == file_prompt
+    assert result.warnings == [f"@file 未找到文件: {unknown_home}/source.py"]
+
+    cleaned, images, errors = parse_img_directives(f"Read @img:{unknown_home}/image.png")
+    assert cleaned == "Read"
+    assert images == []
+    assert errors == [f"Image not found: `{unknown_home}/image.png`"]
+
+
 def test_drop_tools_and_extract_last_user() -> None:
     body = {
         "tools": [{"functionDeclarations": [{"name": "shell", "description": "x" * 2000}]}],
@@ -131,6 +171,7 @@ def test_bridge_api_and_mock_extension_e2e(tmp_path: Path, monkeypatch: pytest.M
     monkeypatch.setattr(srv, "USAGE_LEDGER_PATH", tmp_path / "usage.jsonl")
     (tmp_path / "handoffs").mkdir()
     monkeypatch.setattr(srv.state, "media_store", srv.MediaStore(tmp_path / "media"))
+    monkeypatch.setitem(srv.state.config.setdefault("mcp_prefix", {}), "mode", "first_turn")
     srv.state.session.reset()
     srv.state.session.pending_handoff_brief = ""
     srv.state.official_usage.clear()

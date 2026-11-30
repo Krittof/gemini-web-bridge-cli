@@ -95,11 +95,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Stop-All.ps1; git 
 ## 新手零基础上手指南
 
 ### 环境要求
-- **Windows 10 / 11**（自带 PowerShell 5.1+）
-- **Python 3.10+**（已在 Python 3.12 验证）
-- **Microsoft Edge**（Windows 自带，推荐）或 **Google Chrome**
+- **Windows 10 / 11**（自带 PowerShell 5.1+）或 **macOS**（Apple Silicon / Intel，自带 `bash`/`zsh`）
+- **Python 3.10+**（已在 Python 3.12+ 验证）
+- **Microsoft Edge**（推荐）或 **Google Chrome**
 
 ### 第 1 步：一键安装
+
+**Windows（PowerShell）：**
 ```powershell
 git clone https://github.com/Krittof/gemini-web-bridge-cli.git gemini-web-bridge-cli
 cd gemini-web-bridge-cli
@@ -107,12 +109,23 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Install.ps1 -CreateDesktop
 ```
 `Install.ps1` 会自动创建本地 `venv`、安装 `requirements.txt` 依赖、从 `config.example.json` 生成 `config.json`，并在桌面创建一键启动快捷方式 `Gemini-Web-CLI.lnk`。
 
+**macOS（终端）：**
+```bash
+git clone https://github.com/Krittof/gemini-web-bridge-cli.git gemini-web-bridge-cli
+cd gemini-web-bridge-cli
+./install.sh --create-desktop-shortcut
+```
+该脚本会自动创建 `venv/`、清除启动脚本的 Gatekeeper 隔离属性，并可选在桌面生成 `Gemini-Web-CLI.command` 快捷入口。安装完成后，可运行 `./scripts/mac/launch-all.sh`，或在 Finder 中直接双击 **`启动-Gemini网页CLI.command`**（需要手动停止时双击 **`停止全部.command`**）。
+
 ### 第 2 步：首次登录与加载内置扩展（仅需操作一次）
-1. 双击 **`一键启动-Gemini网页CLI.cmd`**（或桌面快捷方式 `Gemini-Web-CLI.lnk`）。
-2. 在 CLI 中输入 **`/browser`** 回车，把后台专用 Edge 窗口显示到桌面。
+1. **Windows**：双击 **`一键启动-Gemini网页CLI.cmd`**（或桌面快捷方式 `Gemini-Web-CLI.lnk`）。
+   **macOS**：运行 **`./scripts/mac/launch-all.sh`** 或在 Finder 中双击 **`启动-Gemini网页CLI.command`**。
+2. 在 CLI 中输入 **`/browser`** 回车，把后台专用 Edge / Chrome 窗口显示到桌面。
 3. 在打开的 `https://gemini.google.com/app` 页面登录你的 Google 账号。
-4. 新标签页访问 **`edge://extensions`**（Chrome 则为 `chrome://extensions`）→ 打开 **开发人员模式** → 点击 **加载解压缩的扩展** → 选择仓库内已经打包好的 **`extension`** 目录。*（该目录已将「网页桥接」与「`Always Allow` 自动点击确认」二合一打包，无需额外安装第二个扩展；仅首次加载一次即永久生效。）*
+4. 新标签页访问 **`edge://extensions`**（Chrome 则为 `chrome://extensions`）→ 打开 **开发人员模式** → 点击 **加载解压缩的扩展** → 选择仓库内已经打包好的 **`extension`** 目录。*（该目录已将「网页桥接」与「`Always Allow` 自动点击确认」二合一打包，无需额外安装第二个扩展；仅首次加载一次即永久生效。注：Chrome 137+ 会忽略 `--load-extension`，使用 Chrome 时需手动加载一次。）*
 5. 切回 CLI 再输一次 **`/browser`**，网页窗口会立刻隐身回后台全速待命。
+   - **macOS 权限与 Dock 行为说明**：macOS 下 `/browser` 显隐通过 AppleScript（`System Events`）按专用浏览器 PID 精准控制（隐藏后窗口不可见，但 Dock 图标会按 macOS 机制保留）。若首次调用提示权限不足，请在 **系统设置 → 隐私与安全性 → 辅助功能 / 自动化** 中授权当前终端（`Terminal` / `iTerm2`）或 `Python` 控制 `System Events`。
+   - **macOS 终端快捷键与拖拽提示**：切换轨迹模式推荐用 `Ctrl+O`（或 `Fn+F2`）；多行换行支持 `Option+Enter` / `Esc+Enter` / `Ctrl+J`；输入 `@img:` 或 `@file:` 后可直接从 Finder 拖入文件或图片（自动解析 `\ ` 转义空格）。
 
 ### 第 3 步：立刻开始使用（无需 MCP 即可开箱即用）
 - **零额外配置即可享受全部基础与进阶能力**：默认 `Task` 自主模式、思考深度切换、`/web` 联网带引用、`/history` 切换历史会话、`/handoff` 长会话滚存、`@img:` 本地图片上传、实时官方额度监控。
@@ -254,7 +267,8 @@ flowchart LR
 
 每个 Google 账号使用各自独立的 `profiles/<账号ID>/` 浏览器目录，Cookie、登录态、MCP 绑定与额度账本完全隔离：
 - **图形化切换**：CLI 输入 `/ui` → 顶部「账号」栏点 **`+ 新增`**（如 `work`）→ 选中后点 **`切换`**；
-- **命令行切换**：`powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Switch-Profile.ps1 -Profile work -Label "工作号"`。
+- **命令行切换（Windows）**：`powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Switch-Profile.ps1 -Profile work -Label "工作号"`；
+- **命令行切换（macOS）**：`./scripts/mac/switch-profile.sh --profile work --label "工作号"`。
 
 ---
 

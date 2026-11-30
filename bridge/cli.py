@@ -21,7 +21,9 @@ import ctypes
 import json
 import os
 import re
+import select
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -40,6 +42,7 @@ from prompt_toolkit.formatted_text import HTML
 from prompt_toolkit.history import FileHistory
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.styles import Style as PTStyle
+from rich.cells import cell_len, get_character_cell_size
 from rich.console import Console, Group
 from rich.live import Live
 from rich.markdown import Markdown
@@ -203,7 +206,7 @@ def print_banner(console: Console, base_url: str, st: Optional[Dict[str, Any]]) 
         Text(f"Standalone Open-Source TUI  ·  profile: {profile}", style="#94a3b8"),
         Text(f"{model}{think}  ·  {mode}  ·  {base_url}", style="#cbd5e1"),
         Text(str(Path.cwd()), style="#64748b"),
-        Text("Type / menu  ·  ? 新手提示  ·  Ctrl+T 轨迹  ·  F2 隐藏  ·  Enter 发送", style="#64748b"),
+        Text("Type / menu  ·  ? 新手提示  ·  Ctrl+T 轨迹  ·  F2/Ctrl+O 隐藏  ·  Enter 发送", style="#64748b"),
         Text("", style=""),
     ]
 
@@ -221,13 +224,13 @@ def print_help(console: Console) -> None:
     quick_tips = Text.assemble(
         ("新手 4 步速览 / Beginner Quick Start\n", "bold #60a5fa"),
         ("  1. 首次启动输入 ", "#cbd5e1"), ("/browser", "bold #7dd3fc"), (" 唤出网页 → 登录 Google 并在扩展页加载 ", "#cbd5e1"), ("extension/", "bold #7dd3fc"), ("（已内置桥接+自动允许）→ 再输 ", "#cbd5e1"), ("/browser", "bold #7dd3fc"), (" 隐藏。\n", "#cbd5e1"),
-        ("  2. 无需配置 MCP 即可直接对话、Task 自主模式、", "#cbd5e1"), ("/web", "bold #7dd3fc"), (" 联网、", "#cbd5e1"), ("@img:", "bold #7dd3fc"), (" 传图、", "#cbd5e1"), ("/history", "bold #7dd3fc"), (" 切历史。\n", "#cbd5e1"),
+        ("  2. 无需配置 MCP 即可直接对话、Task 自主模式、", "#cbd5e1"), ("/web", "bold #7dd3fc"), (" 联网、", "#cbd5e1"), ("@img:", "bold #7dd3fc"), (" 传图（支持 macOS 拖拽路径）、", "#cbd5e1"), ("/history", "bold #7dd3fc"), (" 切历史。\n", "#cbd5e1"),
         ("  3. (可选) 让 Gemini 操作本机文件/终端：输入 ", "#cbd5e1"), ("/ui", "bold #7dd3fc"), (" 绑定任意网页端 MCP（推荐单机 ", "#cbd5e1"), ("local-shell-mcp", "bold #c084fc"), ("，不锁定单一工具）。\n", "#cbd5e1"),
         ("  4. 常用快捷键：", "#cbd5e1"),
         ("Ctrl+T", "bold #facc15"), (" 查看思考轨迹（←/→ 翻轮） · ", "#94a3b8"),
-        ("F2", "bold #facc15"), (" 隐藏/切换轨迹 · ", "#94a3b8"),
+        ("F2 / Ctrl+O", "bold #facc15"), (" 隐藏/切换轨迹 · ", "#94a3b8"),
         ("Ctrl+C", "bold #facc15"), (" 强行打断 · ", "#94a3b8"),
-        ("Alt+Enter", "bold #facc15"), (" 换行", "#94a3b8"),
+        ("Alt/Option+Enter / Ctrl+J", "bold #facc15"), (" 换行", "#94a3b8"),
     )
     console.print(Panel(quick_tips, title="[bold #60a5fa]? 使用指南 / Quick Guide[/]", border_style="#334155", padding=(0, 1)))
 
@@ -238,7 +241,7 @@ def print_help(console: Console) -> None:
         tbl.add_row(cmd, desc)
     tbl.add_row('@file:<path>', '注入本地源码文件上下文 (无需 MCP，含空格请加引号)')
     tbl.add_row('@git', '注入当前仓库 git status + git diff 上下文 (无需 MCP)')
-    tbl.add_row('@img:<path>', '附加本地图片 (含空格用 @img:"D:\\a b\\1.png")')
+    tbl.add_row('@img:<path>', '附加本地图片 (含空格加引号，如 @img:"D:\\a b\\1.png" 或 @img:"/Users/you/a b/1.png")')
     tbl.add_row('?', '随时呼出本新手指南与核心指令提示框')
     console.print(tbl)
 
@@ -251,7 +254,7 @@ def build_bottom_toolbar(state_cache: Dict[str, Any], client: httpx.Client, base
 
     st = state_cache.get("data")
     if not st or not st.get("ok"):
-        return HTML(" <style fg='#ef4444'><b>● 网页桥离线</b></style> <style fg='#94a3b8'>(请运行 一键启动-Gemini网页CLI)</style> ")
+        return HTML(" <style fg='#ef4444'><b>● 网页桥离线</b></style> <style fg='#94a3b8'>(请运行 一键启动-Gemini网页CLI 或 ./scripts/mac/launch-all.sh)</style> ")
 
     ext = st.get("extension") or {}
     connected = bool(st.get("extension_connected"))
@@ -555,11 +558,11 @@ _ANSI_STRIP_RE = re.compile(r"\033\[[0-9;]*m")
 
 
 def _visual_rows_for_line(line: str, cols: int) -> int:
-    """Calculate exact terminal rows occupied by a single line (CJK=2, ASCII=1, ignoring ANSI codes)."""
+    """Calculate exact terminal rows occupied by a single line using Unicode cell width (CJK/Emoji/ANSI-safe)."""
     plain = _ANSI_STRIP_RE.sub("", line)
     if not plain:
         return 1
-    w = sum(2 if ord(ch) > 127 else 1 for ch in plain)
+    w = cell_len(plain)
     return max(1, (w + max(1, cols) - 1) // max(1, cols))
 
 
@@ -681,6 +684,41 @@ def toggle_trace_inplace_exact(console: Console, last_turn: Dict[str, Any], turn
     sys.stdout.flush()
 
 
+def _parse_posix_trace_key(
+    fd: int,
+    *,
+    read_fn=os.read,
+    select_fn=select.select,
+    esc_timeout_s: float = 0.05,
+) -> str:
+    """Read a single key or ANSI escape sequence from a raw POSIX tty fd.
+
+    Returns one of: 'prev', 'next', 'exit', 'noop'.
+    """
+    first = read_fn(fd, 1)
+    if not first:
+        return "exit"
+    if first in (b"\x14", b"\r", b"\n", b"q", b"Q", b" "):
+        return "exit"
+    if first == b"\x1b":
+        ready, _, _ = select_fn([fd], [], [], esc_timeout_s)
+        if not ready:
+            return "exit"  # Standalone Esc
+        second = read_fn(fd, 1)
+        if second in (b"[", b"O"):
+            ready2, _, _ = select_fn([fd], [], [], esc_timeout_s)
+            if not ready2:
+                return "noop"
+            third = read_fn(fd, 1)
+            seq = first + second + third
+            if seq in (b"\x1b[D", b"\x1b[A", b"\x1bOD", b"\x1bOA"):
+                return "prev"
+            if seq in (b"\x1b[C", b"\x1b[B", b"\x1bOC", b"\x1bOB"):
+                return "next"
+        return "noop"
+    return "noop"
+
+
 def show_trace_overlay(turn_history: list[Dict[str, Any]], start_idx: Optional[int] = None) -> None:
     """Interactive multi-turn Thinking Trajectory viewer in VT100 Alt-Screen:
     zero banner overwrite, zero scrollback duplication, zero viewport jump.
@@ -690,6 +728,20 @@ def show_trace_overlay(turn_history: list[Dict[str, Any]], start_idx: Optional[i
     if not valid:
         return
     pos = (len(valid) - 1) if start_idx is None else max(0, min(len(valid) - 1, start_idx))
+
+    posix_fd: Optional[int] = None
+    posix_old_attrs: Any = None
+    if os.name != "nt":
+        import termios
+        import tty
+
+        try:
+            posix_fd = sys.stdin.fileno()
+            posix_old_attrs = termios.tcgetattr(posix_fd)
+            tty.setraw(posix_fd)
+        except Exception:
+            posix_fd = None
+            posix_old_attrs = None
 
     sys.stdout.write("\033[?1049h")
     sys.stdout.flush()
@@ -705,15 +757,15 @@ def show_trace_overlay(turn_history: list[Dict[str, Any]], start_idx: Optional[i
             nav_hint = f"  [←/→ 切换轮次 {pos + 1}/{len(valid)}]" if len(valid) > 1 else ""
             sys.stdout.write(
                 f"\033[1;38;2;66;133;244m✦\033[0m \033[1;38;2;226;232;240mThinking Trajectory · 第 {turn_no} 轮\033[0m "
-                f"\033[38;2;148;163;184m({elapsed_s}s · {len(steps)} steps){nav_hint}\033[0m\n"
+                f"\033[38;2;148;163;184m({elapsed_s}s · {len(steps)} steps){nav_hint}\033[0m\r\n"
             )
             if prompt:
-                sys.stdout.write(f"\033[38;2;96;165;250m❯ \033[38;2;226;232;240m{prompt}\033[0m\n")
-            sys.stdout.write("\033[38;2;51;65;85m" + "─" * 64 + "\033[0m\n\n")
+                sys.stdout.write(f"\033[38;2;96;165;250m❯ \033[38;2;226;232;240m{prompt}\033[0m\r\n")
+            sys.stdout.write("\033[38;2;51;65;85m" + "─" * 64 + "\033[0m\r\n\r\n")
             for idx, s in enumerate(steps, start=1):
-                sys.stdout.write(f"\033[38;2;71;85;105m  {idx:>2}. │ \033[3;38;2;203;213;225m{s}\033[0m\n")
+                sys.stdout.write(f"\033[38;2;71;85;105m  {idx:>2}. │ \033[3;38;2;203;213;225m{s}\033[0m\r\n")
             sys.stdout.write(
-                "\n\033[38;2;100;116;139m←/→ 切换其他问题的思考轨迹  ·  按 Ctrl+T / Esc / Enter / q 返回原视角...\033[0m"
+                "\r\n\033[38;2;100;116;139m←/→ 切换其他问题的思考轨迹  ·  按 Ctrl+T / Esc / Enter / q 返回原视角...\033[0m"
             )
             sys.stdout.flush()
 
@@ -732,10 +784,26 @@ def show_trace_overlay(turn_history: list[Dict[str, Any]], start_idx: Optional[i
                 if ch in ("\x14", "\x1b", "\r", "\n", "q", "Q", " "):
                     break
             else:
-                break
+                if posix_fd is None:
+                    break
+                action = _parse_posix_trace_key(posix_fd)
+                if action == "prev":
+                    pos = (pos - 1) % len(valid)
+                    continue
+                if action == "next":
+                    pos = (pos + 1) % len(valid)
+                    continue
+                if action == "exit":
+                    break
     except Exception:
         pass
     finally:
+        if posix_fd is not None and posix_old_attrs is not None:
+            try:
+                import termios
+                termios.tcsetattr(posix_fd, termios.TCSADRAIN, posix_old_attrs)
+            except Exception:
+                pass
         sys.stdout.write("\033[?1049l")
         sys.stdout.flush()
 
@@ -755,11 +823,15 @@ def print_full_trace(console: Console, steps: list[str], elapsed_s: int) -> None
 
 
 def _truncate_for_cols(text: str, max_cols: int) -> str:
-    """Truncate text cleanly by display width (CJK=2, ASCII=1) so rolling line never wraps."""
+    """Truncate text cleanly by Unicode terminal cell width (CJK/Emoji-safe) so rolling line never wraps."""
+    if max_cols <= 1:
+        return "…" if text else ""
+    if cell_len(text) <= max_cols:
+        return text
     width = 0
     out = []
     for ch in text:
-        cw = 2 if ord(ch) > 127 else 1
+        cw = get_character_cell_size(ch)
         if width + cw > max_cols - 1:
             out.append("…")
             break
@@ -1036,56 +1108,120 @@ def shutdown_all_processes() -> None:
     if _SHUTDOWN_DONE:
         return
     _SHUTDOWN_DONE = True
+    if sys.platform == "darwin":
+        stop_script = PROJECT_ROOT / "scripts" / "mac" / "stop-all.sh"
+        if not stop_script.exists():
+            return
+        try:
+            subprocess.run(
+                ["bash", str(stop_script)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=6,
+            )
+        except Exception:
+            pass
+        return
+
     stop_script = PROJECT_ROOT / "scripts" / "Stop-All.ps1"
     if not stop_script.exists():
         return
     try:
+        kwargs: Dict[str, Any] = {
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
+            "timeout": 6,
+        }
+        if os.name == "nt":
+            kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         subprocess.run(
             ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(stop_script)],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=6,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            **kwargs,
         )
     except Exception:
         pass
 
 
-def install_windows_close_hook() -> None:
-    """Ensure clicking the terminal window X button also runs Stop-All.ps1."""
+def install_close_hook() -> None:
+    """Ensure closing the terminal window (Win32 close event or POSIX SIGHUP/SIGTERM) stops background processes."""
     global _CTRL_HANDLER_REF
     atexit.register(shutdown_all_processes)
-    if os.name != "nt":
-        return
-    try:
-        HandlerRoutine = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_uint)
+    if os.name == "nt":
+        try:
+            HandlerRoutine = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_uint)
 
-        def _handler(ctrl_type: int) -> bool:
-            # 2=CTRL_CLOSE_EVENT, 5=CTRL_LOGOFF_EVENT, 6=CTRL_SHUTDOWN_EVENT
-            if ctrl_type in (2, 5, 6):
-                shutdown_all_processes()
+            def _handler(ctrl_type: int) -> bool:
+                # 2=CTRL_CLOSE_EVENT, 5=CTRL_LOGOFF_EVENT, 6=CTRL_SHUTDOWN_EVENT
+                if ctrl_type in (2, 5, 6):
+                    shutdown_all_processes()
+                    return False
                 return False
-            return False
 
-        _CTRL_HANDLER_REF = HandlerRoutine(_handler)
-        ctypes.windll.kernel32.SetConsoleCtrlHandler(_CTRL_HANDLER_REF, True)
-    except Exception:
-        pass
+            _CTRL_HANDLER_REF = HandlerRoutine(_handler)
+            ctypes.windll.kernel32.SetConsoleCtrlHandler(_CTRL_HANDLER_REF, True)
+        except Exception:
+            pass
+        return
+
+    def _posix_signal_handler(signum: int, _frame: Any) -> None:
+        shutdown_all_processes()
+        raise SystemExit(0)
+
+    for sig_name in ("SIGHUP", "SIGTERM"):
+        sig = getattr(signal, sig_name, None)
+        if sig is not None:
+            try:
+                signal.signal(sig, _posix_signal_handler)
+            except Exception:
+                pass
 
 
-def launch_companion_ui(console: Console) -> None:
+# Backward-compatible alias
+install_windows_close_hook = install_close_hook
+
+
+def launch_companion_ui(console: Console, base_url: Optional[str] = None) -> None:
+    resolved_url = base_url or load_connection()[0]
+    if sys.platform == "darwin":
+        script = PROJECT_ROOT / "scripts" / "mac" / "open-companion.sh"
+        try:
+            if script.exists():
+                subprocess.Popen(
+                    ["bash", str(script)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+            else:
+                subprocess.Popen(
+                    ["open", resolved_url],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+            console.print(f"[#22c55e]已唤起伴生小窗 ({resolved_url})[/]")
+        except Exception as exc:
+            console.print(f"[bold #ef4444]唤起伴生小窗失败:[/] {exc}")
+        return
+
     script = PROJECT_ROOT / "scripts" / "Open-Companion.ps1"
     if not script.exists():
         console.print("[bold #ef4444]找不到 Open-Companion.ps1[/]")
         return
     try:
+        kwargs: Dict[str, Any] = {
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
+        }
+        if os.name == "nt":
+            kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        else:
+            kwargs["start_new_session"] = True
         subprocess.Popen(
             ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            **kwargs,
         )
-        console.print("[#22c55e]已唤起伴生小窗 (http://127.0.0.1:18765)[/]")
+        console.print(f"[#22c55e]已唤起伴生小窗 ({resolved_url})[/]")
     except Exception as exc:
         console.print(f"[bold #ef4444]唤起伴生小窗失败:[/] {exc}")
 
@@ -1100,7 +1236,11 @@ def toggle_browser_window(console: Console, client: httpx.Client, base_url: str,
             else:
                 console.print("[#60a5fa]已将后台 Gemini 网页窗口显示到桌面[/]")
         else:
-            console.print("[#eab308]未找到可切换的专用 Gemini 浏览器窗口[/]")
+            err = str(data.get("error") or "").strip()
+            if err:
+                console.print(f"[#eab308]{err}[/]")
+            else:
+                console.print("[#eab308]未找到可切换的专用 Gemini 浏览器窗口[/]")
     except Exception as exc:
         console.print(f"[bold #ef4444]切换网页窗口失败:[/] {exc}")
 
@@ -1149,6 +1289,7 @@ def run_tui(client: httpx.Client, base_url: str, token: str) -> int:
         buf.validate_and_handle()
 
     @kb.add("escape", "enter")
+    @kb.add("c-j")
     def _newline(event) -> None:
         event.current_buffer.insert_text("\n")
 
