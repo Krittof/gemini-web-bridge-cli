@@ -22,7 +22,6 @@ if (-not (Test-Path $ConfigPath) -and (Test-Path $ExampleConfigPath)) {
 }
 $SecretsPath = Join-Path $Root "secrets.json"
 $VenvPython = Join-Path $Root "venv\Scripts\python.exe"
-$BootstrapPath = Join-Path $Root "extension\src\shared\bridge-bootstrap.js"
 $LogsDir = Join-Path $Root "logs"
 
 if (-not (Test-Path $LogsDir)) {
@@ -41,6 +40,20 @@ if ([string]::IsNullOrWhiteSpace($Profile)) {
         $Profile = "default"
     }
 }
+
+if ($Profile -notmatch '^[a-zA-Z0-9_-]{1,32}$') {
+    throw "Invalid profile id. Use 1-32 letters, digits, '-' or '_'."
+}
+
+# Each profile needs its own bootstrap file; sharing one can misidentify accounts
+# when another account's browser extension starts or reloads.
+$extensionCopies = Join-Path $Root "profile-extensions"
+$extDir = Join-Path $extensionCopies $Profile
+if (-not (Test-Path -LiteralPath $extDir)) {
+    New-Item -ItemType Directory -Force -Path $extensionCopies | Out-Null
+    Copy-Item -LiteralPath (Join-Path $Root "extension") -Destination $extDir -Recurse
+}
+$BootstrapPath = Join-Path $extDir "src\shared\bridge-bootstrap.js"
 
 # Load or generate bridge token (never print token)
 if (-not (Test-Path $SecretsPath)) {
@@ -154,8 +167,6 @@ $profileDir = Join-Path $profilesRoot $Profile
 if (-not (Test-Path $profileDir)) {
     New-Item -ItemType Directory -Force -Path $profileDir | Out-Null
 }
-$extDir = Join-Path $Root "extension"
-
 # Avoid opening duplicate Gemini tabs if this profile's browser is already running
 $profileDirRe = [regex]::Escape($profileDir) + '(?=["\s]|$)'
 $alreadyRunning = Get-CimInstance Win32_Process -Filter "Name='msedge.exe' OR Name='chrome.exe'" -ErrorAction SilentlyContinue | Where-Object {

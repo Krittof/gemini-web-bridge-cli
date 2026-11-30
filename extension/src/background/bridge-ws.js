@@ -100,9 +100,13 @@
       const tabs = await chrome.tabs.query({
         url: ['https://gemini.google.com/*', 'https://*.gemini.google.com/*']
       });
-      if (tabs && tabs.length) {
+      // Usage/settings pages can be active too, but do not have a composer.
+      const appTabs = (tabs || []).filter(function (t) {
+        return /^https:\/\/([^/]+\.)?gemini\.google\.com\/app(?:[/?#]|$)/i.test(t.url || '');
+      });
+      if (appTabs.length) {
         // Prefer active tab in current window, then any active tab, then /app tab, then most recently accessed
-        const sorted = tabs.slice().sort(function (a, b) {
+        const sorted = appTabs.slice().sort(function (a, b) {
           const score = function (t) {
             let s = 0;
             if (t.active) s += 100;
@@ -498,10 +502,33 @@
           error: (resp && resp.error) || ''
         });
       } else if (type === 'NEW_CHAT') {
-        const resp = await ensureContentScriptAndSend(tab, {
+        let resp = await ensureContentScriptAndSend(tab, {
           type: 'BRIDGE_NEW_CHAT',
           payload: msg
         });
+        // Google sometimes changes the sidebar button. If the current editor
+        // has no unsent draft, a direct /app navigation gives a clean chat.
+        // Wait for the new document AND its editor before reporting success.
+        if (resp && !resp.ok && resp.error !== 'The current Gemini tab has an unsent draft.') {
+          try {
+            await chrome.tabs.update(tab.id, { url: 'https://gemini.google.com/app' });
+            await waitForTabComplete(tab.id, 20000);
+            const deadline = Date.now() + 20000;
+            while (Date.now() < deadline) {
+              const current = await chrome.tabs.get(tab.id);
+              if (/^https:\/\/gemini\.google\.com\/app\/?(?:[?#]|$)/i.test(current.url || '')) {
+                try {
+                  const status = await ensureContentScriptAndSend(current, { type: 'BRIDGE_DOM_STATUS' });
+                  if (status && status.editorReady && status.userTurns === 0) {
+                    resp = { ok: true, url: current.url };
+                    break;
+                  }
+                } catch (e) { /* wait for the page's content script */ }
+              }
+              await new Promise(function (r) { setTimeout(r, 400); });
+            }
+          } catch (e) { /* report the original failure */ }
+        }
         wsSend({
           type: 'NEW_CHAT_DONE',
           requestId: msg.requestId || null,

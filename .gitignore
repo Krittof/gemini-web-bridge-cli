@@ -13,6 +13,7 @@ extension/src/shared/bridge-bootstrap.js
 
 # Browser profiles (Google login cookies & user data - NEVER commit!)
 profiles/
+profile-extensions/
 
 # Personal VPS / machine-specific skills (keep generic skills only)
 gemini-skills/oci-vps-ops/
@@ -33,3 +34,7 @@ goals/
 
 # Local Bilibili promo video production workspace
 promo-video/
+
+# Local T3 chat histories
+integration/sessions/
+.t3code-reference/

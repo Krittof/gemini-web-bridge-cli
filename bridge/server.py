@@ -186,6 +186,8 @@ class BridgeState:
         self.companions: List[WebSocket] = []
         self.session = SessionMetrics()
         self.active_turn_queues: Dict[str, asyncio.Queue[Dict[str, Any]]] = {}
+        self.current_client_request_id: Optional[str] = None
+        self.cancelled_client_requests: set[str] = set()
         self.pending_requests: Dict[str, asyncio.Future[Dict[str, Any]]] = {}
         self.official_usage: Dict[str, Dict[str, Any]] = {}  # profile_id -> usage dict
         self.quota_notices: Dict[str, Dict[str, Any]] = {}  # profile_id -> notice dict
@@ -198,11 +200,12 @@ class BridgeState:
         if not self.extensions:
             return None
         target_profile = self.active_profile_id()
-        # Prefer extension matching active profile, strongly preferring live editor_ready & Gemini tab URL
+        # Never send a prompt to another account if the selected account is offline.
         matching = [c for c in self.extensions.values() if c.profile_id == target_profile]
-        pool = matching if matching else list(self.extensions.values())
-        pool.sort(key=lambda c: (c.editor_ready, bool(c.url), c.last_seen), reverse=True)
-        return pool[0]
+        if not matching:
+            return None
+        matching.sort(key=lambda c: (c.editor_ready, bool(c.url), c.last_seen), reverse=True)
+        return matching[0]
 
     def resolve_prefix_settings(self) -> Dict[str, Any]:
         mcp = dict(self.config.get("mcp_prefix") or {})
@@ -413,6 +416,20 @@ class BridgeState:
 state = BridgeState()
 app = FastAPI(title="Gemini Web Local Bridge", version="1.0.0")
 
+# CORS alone does not stop a different web page from POSTing to localhost.
+# Restrict browser-originated control requests to this bridge's own UI.
+def _trusted_companion_origin(origin: str) -> bool:
+    port = int(state.config.get("port") or 18765)
+    return origin in {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
+
+
+@app.middleware("http")
+async def restrict_browser_control_origins(request: Request, call_next):
+    origin = request.headers.get("origin")
+    if request.url.path.startswith("/api/") and origin and not _trusted_companion_origin(origin):
+        return JSONResponse({"detail": "Untrusted browser origin."}, status_code=403)
+    return await call_next(request)
+
 
 @app.on_event("startup")
 async def _start_periodic_usage_sync() -> None:
@@ -535,9 +552,10 @@ async def execute_web_turn(
     new_chat: bool = False,
     model_alias: str = "gemini-web",
     count_in_session: bool = True,
+    client_request_id: Optional[str] = None,
 ) -> AsyncGenerator[Dict[str, Any], None]:
     """Send a prompt to Gemini Web via extension WS and yield typed events."""
-    turn_id = "turn_" + uuid.uuid4().hex[:12]
+    turn_id = client_request_id or ("turn_" + uuid.uuid4().hex[:12])
     q: asyncio.Queue[Dict[str, Any]] = asyncio.Queue()
     state.active_turn_queues[turn_id] = q
 
@@ -773,9 +791,14 @@ def context_guard_footer() -> str:
 async def stream_turn_chunks(
     body: Dict[str, Any],
     model_alias: str,
+    expected_profile: Optional[str] = None,
+    client_request_id: Optional[str] = None,
 ) -> AsyncGenerator[Dict[str, Any], None]:
     """Core turn processor yielding Gemini GenerateContentResponse chunks."""
-    parsed = extract_latest_user_turn(body)
+    if expected_profile is not None and state.active_profile_id() != expected_profile:
+        yield build_gemini_chunk("[BRIDGE_ACCOUNT_CHANGED] The active account changed. Start a new chat.", finish_reason="STOP", model_version=model_alias)
+        return
+    parsed = extract_latest_user_turn(body, plain_text=expected_profile is not None)
     if parsed.dropped_bytes:
         logger.info("Dropped %d bytes of agy tools/systemInstruction for model=%s", parsed.dropped_bytes, model_alias)
     # agy interactive TUI fires a parallel background request on gemini-*-flash-lite-* (e.g.
@@ -791,7 +814,7 @@ async def stream_turn_chunks(
             model_version=model_alias,
         )
         return
-    logger.info("Extracted latest user text (len=%d): %r", len(parsed.text), parsed.text[:400])
+    logger.info("Extracted latest user text (len=%d)", len(parsed.text))
 
     if parsed.image_errors:
         err_md = "**Image attachment error:**\n" + "\n".join(f"- {e}" for e in parsed.image_errors)
@@ -1032,10 +1055,28 @@ async def stream_turn_chunks(
         return
 
     async with state.turn_lock:
+        state.current_client_request_id = client_request_id
+        # Account selection can change while a request is being queued. Resolve
+        # the extension again only after the lock has made switching impossible.
+        if expected_profile is not None and state.active_profile_id() != expected_profile:
+            yield build_gemini_chunk("[BRIDGE_ACCOUNT_CHANGED] The active account changed. Start a new chat.", finish_reason="STOP", model_version=model_alias)
+            return
+        ext = state.get_active_extension()
+        if ext is None:
+            yield build_gemini_chunk("[BRIDGE_DISCONNECTED] The selected account is not connected.", finish_reason="STOP", model_version=model_alias)
+            return
         # 4) /new or /new <prompt>
         if directive.command == "new":
             try:
-                await state.send_ext_request(ext, {"type": "NEW_CHAT"}, timeout_s=20.0)
+                opened = await state.send_ext_request(ext, {"type": "NEW_CHAT"}, timeout_s=55.0)
+                if client_request_id in state.cancelled_client_requests:
+                    state.cancelled_client_requests.discard(client_request_id)
+                    yield build_gemini_chunk("[BRIDGE_CANCELLED] Cancelled before sending.", finish_reason="STOP", model_version=model_alias)
+                    return
+                if opened.get("type") != "NEW_CHAT_DONE" or not opened.get("ok"):
+                    detail = str(opened.get("error") or "Could not open a separate Gemini Web conversation.")[:200]
+                    yield build_gemini_chunk(f"[BRIDGE_NEW_CHAT_FAILED] {detail}", finish_reason="STOP", model_version=model_alias)
+                    return
             except Exception as exc:
                 yield build_gemini_chunk(f"Failed to open new chat: `{exc}`", finish_reason="STOP", model_version=model_alias)
                 return
@@ -1047,7 +1088,9 @@ async def stream_turn_chunks(
                 return
             # Fall through to send the remaining prompt
             prompt_to_send = directive.arg
-            apply_prefix = _should_apply_prefix(None)
+            # ACP/MCP integration owns its tool permissions locally. Never
+            # silently activate a separate web-side MCP connector for it.
+            apply_prefix = False if expected_profile is not None else _should_apply_prefix(None)
         # 5) /handoff or /handoff <next_prompt>
         elif directive.command == "handoff":
             yield build_gemini_chunk("> [Handoff: summarizing current chat before rolling over...]\n\n", model_version=model_alias)
@@ -1149,6 +1192,7 @@ async def stream_turn_chunks(
             apply_prefix=apply_prefix,
             new_chat=False,
             model_alias=model_alias,
+            client_request_id=client_request_id,
         ):
             if ev["kind"] == "thought":
                 yield build_gemini_chunk(ev["text"], thought=True, model_version=model_alias)
@@ -1341,6 +1385,10 @@ async def handle_gemini_model_action(model_action: str, request: Request):
         raise HTTPException(status_code=404, detail="Unsupported model endpoint.")
     model_name, action = model_action.rsplit(":", 1)
     body = await request.json()
+    expected_profile = request.headers.get("x-gemini-bridge-profile")
+    client_request_id = request.headers.get("x-gemini-bridge-request-id")
+    if client_request_id and not re.fullmatch(r"client_[0-9a-f]{32}", client_request_id):
+        raise HTTPException(status_code=400, detail="Invalid client request ID.")
 
     if action == "countTokens":
         parsed = extract_latest_user_turn(body)
@@ -1350,7 +1398,7 @@ async def handle_gemini_model_action(model_action: str, request: Request):
         alt = (request.query_params.get("alt") or "").lower()
         if alt == "sse":
             async def sse_gen() -> AsyncGenerator[str, None]:
-                async for chunk in stream_turn_chunks(body, model_name):
+                async for chunk in stream_turn_chunks(body, model_name, expected_profile, client_request_id):
                     yield format_sse_frame(chunk)
 
             return StreamingResponse(
@@ -1363,7 +1411,7 @@ async def handle_gemini_model_action(model_action: str, request: Request):
             async def json_arr_gen() -> AsyncGenerator[str, None]:
                 yield "["
                 first = True
-                async for chunk in stream_turn_chunks(body, model_name):
+                async for chunk in stream_turn_chunks(body, model_name, expected_profile, client_request_id):
                     if not first:
                         yield ",\n"
                     first = False
@@ -1375,7 +1423,7 @@ async def handle_gemini_model_action(model_action: str, request: Request):
     if action == "generateContent":
         texts: List[str] = []
         last_usage: Optional[Dict[str, int]] = None
-        async for chunk in stream_turn_chunks(body, model_name):
+        async for chunk in stream_turn_chunks(body, model_name, expected_profile, client_request_id):
             cands = chunk.get("candidates") or []
             if cands:
                 parts = (cands[0].get("content") or {}).get("parts") or []
@@ -1602,6 +1650,10 @@ async def serve_media(filename: str) -> FileResponse:
 
 @app.websocket("/ws/companion")
 async def companion_websocket(ws: WebSocket) -> None:
+    origin = ws.headers.get("origin")
+    if origin and not _trusted_companion_origin(origin):
+        await ws.close(code=1008)
+        return
     await ws.accept()
     state.companions.append(ws)
     try:
@@ -1769,11 +1821,16 @@ async def api_switch_profile(request: Request) -> JSONResponse:
     body = await request.json()
     profile_id = str(body.get("id") or "").strip()
     launch_browser = bool(body.get("launch", True))
+    if state.turn_lock.locked():
+        raise HTTPException(status_code=409, detail="Wait for the current response before switching accounts.")
     profiles = state.config.get("profiles") or {}
     items = profiles.get("items") or {}
     if profile_id not in items:
         raise HTTPException(status_code=404, detail=f"Unknown profile '{profile_id}'.")
 
+    if profile_id != state.active_profile_id():
+        # Do not carry a pending handoff or failed prompt into another account.
+        state.session = SessionMetrics()
     profiles["active"] = profile_id
     state.config["profiles"] = profiles
     (PROFILES_DIR / profile_id).mkdir(parents=True, exist_ok=True)
@@ -2174,9 +2231,30 @@ Write-Output ("COUNT=" + $wins.Count + ";HIDDEN=" + $hiddenNow)
 
 
 @app.post("/api/turn/stop")
-async def api_stop_turn() -> JSONResponse:
+async def api_stop_turn(request: Request) -> JSONResponse:
     """Force-abort the active Gemini Web generation (clicks Stop button + unblocks active turn)."""
     ext = state.get_active_extension()
+    client_request_id = request.headers.get("x-gemini-bridge-request-id")
+    if client_request_id:
+        verify_api_auth(request)
+        if request.headers.get("x-gemini-bridge-profile") != state.active_profile_id():
+            return JSONResponse({"ok": False, "error": "Account changed."}, status_code=409)
+        q = state.active_turn_queues.get(client_request_id)
+        if q is None:
+            if state.turn_lock.locked() and state.current_client_request_id == client_request_id:
+                state.cancelled_client_requests.add(client_request_id)
+                return JSONResponse({"ok": True, "pending": True})
+            return JSONResponse({"ok": False, "error": "Request is not active."}, status_code=404)
+        # Send Stop before unblocking the queue, so another turn cannot start first.
+        clicked = False
+        if ext is not None:
+            try:
+                resp = await state.send_ext_request(ext, {"type": "STOP_TURN"}, timeout_s=5.0)
+                clicked = bool(resp.get("clickedStop"))
+            except Exception:
+                pass
+        await q.put({"type": "TURN_ERROR", "turnId": client_request_id, "code": "interrupted", "error": "Interrupted by user"})
+        return JSONResponse({"ok": True, "clicked_stop": clicked})
     # Immediately wake any waiting turn queue with TURN_ERROR so turn_lock releases cleanly
     for tid, q in list(state.active_turn_queues.items()):
         try:
@@ -2349,4 +2427,5 @@ if __name__ == "__main__":
     port = int(cfg.get("port") or 18765)
     pid_path = LOGS_DIR / "bridge.pid"
     pid_path.write_text(str(os.getpid()), encoding="utf-8")
-    uvicorn.run(app, host=host, port=port, log_level="info")
+    # Uvicorn's info-level websocket access log includes the token query string.
+    uvicorn.run(app, host=host, port=port, log_level="warning", access_log=False)

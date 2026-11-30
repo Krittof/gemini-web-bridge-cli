@@ -15,6 +15,8 @@
 
 > Turn your **Gemini Web subscription** (`https://gemini.google.com/app`) into a fast, modern, zero-API-cost local terminal CLI — complete with **`/goal` autonomous loops**, **Task mode**, **Thinking trajectory viewer**, **One-Dark syntax-highlighted streaming**, **invisible background browser execution**, **local OpenAI Chat adapter**, and **pluggable MCP Connectors**.
 
+An [experimental T3 Code ACP workspace agent](docs/t3-acp.md) can read project files and request approval for edits and local commands.
+
 ---
 
 ## One-Click Deployment for New Users

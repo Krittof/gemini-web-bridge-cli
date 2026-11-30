@@ -1310,6 +1310,13 @@
   }
 
   async function openNewChat(noHardReload) {
+    const currentEditor = findEditor();
+    if (currentEditor && normText(currentEditor.innerText || '')) {
+      return noHardReload ? false : { ok: false, error: 'The current Gemini tab has an unsent draft.' };
+    }
+    if (/^\/app\/?$/.test(location.pathname) && currentEditor && countExistingUserTurns() === 0) {
+      return noHardReload ? true : { ok: true, url: location.href };
+    }
     const selectors = [
       '[data-test-id="new-chat-button"]',
       'a[aria-label*="New chat" i]',
@@ -1329,19 +1336,18 @@
       }
     }
     if (!clicked) {
-      if (noHardReload) return false;
-      window.location.href = 'https://gemini.google.com/app';
-      return { ok: true, navigated: true, url: 'https://gemini.google.com/app' };
+      return noHardReload ? false : { ok: false, error: 'New chat button not found.' };
     }
 
     // Wait up to 6s for composer to be ready and old turns cleared
     const deadline = Date.now() + 6000;
+    let ready = false;
     while (Date.now() < deadline) {
       await sleep(200);
       const ed = findEditor();
-      if (ed && countExistingUserTurns() === 0) break;
+      if (ed && countExistingUserTurns() === 0) { ready = true; break; }
     }
-    return noHardReload ? true : { ok: true, url: location.href };
+    return noHardReload ? ready : { ok: ready, url: location.href, error: ready ? '' : 'New chat is not ready.' };
   }
 
   /* ------------------------------------------------ Main Turn Execution */
@@ -1425,6 +1431,12 @@
         insertTextAtCursor(editor, text);
       }
 
+      if (text && !(editor.innerText || '').trim()) {
+        sendBridgeEvent({ type: 'TURN_ERROR', turnId: turnId, code: 'input_failed',
+          error: 'Could not enter the prompt into the Gemini composer.' });
+        return;
+      }
+
       await sleep(60);
       sendBridgeEvent({ type: 'TURN_STAGE', turnId: turnId, stage: 'sending' });
 
@@ -1452,6 +1464,16 @@
             code: 'send_failed',
             error: 'Could not submit prompt (Send button stayed disabled — please restore the Gemini browser window from minimized/hidden state).'
           });
+          return;
+        }
+      } else {
+        // A visible button does not guarantee that Gemini accepted the click.
+        // Fail promptly rather than leaving an apparently active turn hanging.
+        await sleep(1500);
+        if (!isStopButtonVisible() && getResponseContainers().length <= beforeRespCount &&
+            countExistingUserTurns() <= existingUserTurns) {
+          sendBridgeEvent({ type: 'TURN_ERROR', turnId: turnId, code: 'send_failed',
+            error: 'Gemini did not accept the submitted prompt. Check the page and try again.' });
           return;
         }
       }
@@ -1656,7 +1678,11 @@
           ) {
             // Fallback: if Gemini finished without matching primary .markdown selector, grab innerText
             const fallbackTxt = targetResp ? normText(targetResp.innerText || '') : '';
-            finish(null, fallbackTxt || '(Gemini Web returned an empty response)');
+            // The UI can show only the speaker label before the answer arrives.
+            // Keep waiting instead of treating that placeholder as a response.
+            if (fallbackTxt && !/^gemini\s*(?:说|said)\s*[:：]?$/i.test(fallbackTxt)) {
+              finish(null, fallbackTxt);
+            }
           }
         }
 

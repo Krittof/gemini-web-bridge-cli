@@ -260,8 +260,8 @@ def _format_prior_history(contents: List[Any], latest_idx: int, max_chars: int =
     return "\n\n".join(selected), turn_count
 
 
-def extract_latest_user_turn(body: Dict[str, Any]) -> ParsedUserTurn:
-    """Drop tools/toolConfig, extract latest user turn, and preserve concise system/history context."""
+def extract_latest_user_turn(body: Dict[str, Any], *, plain_text: bool = False) -> ParsedUserTurn:
+    """Extract the latest user turn and preserve concise system/history context."""
     dropped_bytes = 0
     for key in ("tools", "toolConfig", "systemInstruction", "system_instruction"):
         if key in body and body[key] is not None:
@@ -325,8 +325,13 @@ def extract_latest_user_turn(body: Dict[str, Any]) -> ParsedUserTurn:
 
     raw_joined = "\n".join(t for t in text_parts if t).strip()
     has_user_req_tag = bool(_USER_REQUEST_RE.search(raw_joined))
-    combined_text = unwrap_agy_user_text(raw_joined)
-    cleaned_text, file_images, img_errors = parse_img_directives(combined_text)
+    combined_text = raw_joined if plain_text else unwrap_agy_user_text(raw_joined)
+    if plain_text:
+        # T3 and MCP pass literal text only; do not interpret embedded @img
+        # strings as instructions to read and upload local files.
+        cleaned_text, file_images, img_errors = combined_text, [], []
+    else:
+        cleaned_text, file_images, img_errors = parse_img_directives(combined_text)
     images.extend(file_images)
 
     # Detect agy CLI's internal background title/summary requests (they carry agy's ~94KB
