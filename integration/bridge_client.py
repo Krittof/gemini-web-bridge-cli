@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import threading
 import time
 import uuid
 
@@ -88,11 +89,23 @@ def generate(text, profile, request_id=None, on_chunk=None, cancelled=None, time
                "x-gemini-bridge-request-id": request_id}
     body = {"contents": [{"role": "user", "parts": [{"text": "/new\n" + text}]}]}
     full = []
+    timed_out = threading.Event()
+    def cancel_timed_out_request():
+        timed_out.set()
+        try:
+            stop_request(profile, request_id)
+        except Exception:
+            pass
+    timer = threading.Timer(timeout_s, cancel_timed_out_request)
+    timer.daemon = True
+    timer.start()
     try:
         with httpx.Client(trust_env=False, timeout=httpx.Timeout(timeout_s, connect=5)) as client:
             with client.stream("POST", base + "/v1beta/models/gemini-web:streamGenerateContent?alt=sse", headers=headers, json=body) as response:
                 response.raise_for_status()
                 for line in response.iter_lines():
+                    if timed_out.is_set():
+                        raise BridgeError("Gemini 网页回复超时，已尝试停止本次请求。请检查网页状态后重试。")
                     if cancelled and cancelled.is_set():
                         return "".join(full)
                     if not line.startswith("data:"):
@@ -113,13 +126,15 @@ def generate(text, profile, request_id=None, on_chunk=None, cancelled=None, time
     except BridgeError:
         raise
     except httpx.TimeoutException as exc:
-        try:
-            stop_request(profile, request_id)
-        except Exception:
-            pass
+        if not timed_out.is_set():
+            cancel_timed_out_request()
         raise BridgeError("Gemini 网页回复超时，已尝试停止本次请求。请检查网页状态后重试。") from exc
     except Exception as exc:
         raise BridgeError("连接 Gemini 网页桥接失败，请检查本机桥接及登录状态。") from exc
+    finally:
+        timer.cancel()
+    if timed_out.is_set():
+        raise BridgeError("Gemini 网页回复超时，已尝试停止本次请求。请检查网页状态后重试。")
     if not full and not (cancelled and cancelled.is_set()):
         raise BridgeError("Gemini 网页没有返回可用内容。")
     return "".join(full)

@@ -6,6 +6,7 @@ import queue
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -36,6 +37,33 @@ def test_web_timeout_stops_only_the_matching_request(monkeypatch):
     monkeypatch.setattr(bridge_client.httpx, "Client", TimedOutClient)
     with pytest.raises(bridge_client.BridgeError, match="超时"):
         bridge_client.generate("test", "profile-a", "client_123", timeout_s=1)
+    assert stopped == [("profile-a", "client_123")]
+
+
+def test_web_overall_timeout_also_applies_to_continuous_stream(monkeypatch):
+    stopped = []
+    monkeypatch.setattr(bridge_client, "_connection", lambda: ("http://127.0.0.1:1", "test"))
+    monkeypatch.setattr(bridge_client, "stop_request", lambda profile, request_id: stopped.append((profile, request_id)))
+
+    class SlowStream:
+        def __init__(self, **_kwargs):
+            pass
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            pass
+        def stream(self, *_args, **_kwargs):
+            return self
+        def raise_for_status(self):
+            pass
+        def iter_lines(self):
+            while True:
+                time.sleep(0.02)
+                yield 'data: {"candidates": [{"content": {"parts": [{"text": "thinking", "thought": true}]}}]}'
+
+    monkeypatch.setattr(bridge_client.httpx, "Client", SlowStream)
+    with pytest.raises(bridge_client.BridgeError, match="超时"):
+        bridge_client.generate("test", "profile-a", "client_123", timeout_s=0.05)
     assert stopped == [("profile-a", "client_123")]
 
 

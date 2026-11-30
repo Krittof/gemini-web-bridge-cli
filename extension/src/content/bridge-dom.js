@@ -1073,7 +1073,15 @@
     // NEVER from Task-mode trajectory / thought blocks above the answer!
     const collectNonNested = function (nodes) {
       const list = Array.from(nodes).filter(function (el) {
-        return isVisible(el) && !isInsideThoughtNode(el);
+        if (!el.isConnected || isInsideThoughtNode(el)) return false;
+        // Background/occluded Chromium windows can report a zero-size answer
+        // even when its text is present. Check CSS visibility, not geometry.
+        for (let cur = el; cur && cur !== container.parentElement; cur = cur.parentElement) {
+          const style = window.getComputedStyle(cur);
+          if (!style || style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0' ||
+              cur.hidden || cur.getAttribute('aria-hidden') === 'true') return false;
+        }
+        return true;
       });
       return list.filter(function (el) {
         return !list.some(function (other) { return other !== el && other.contains(el); });
