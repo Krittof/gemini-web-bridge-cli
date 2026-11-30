@@ -28,5 +28,8 @@ goals/
 # Windows shortcuts (generated locally by Install.ps1)
 *.lnk
 
+# macOS Finder metadata
+.DS_Store
+
 # Local Bilibili promo video production workspace
 promo-video/

@@ -10,6 +10,7 @@ import os
 import re
 import secrets
 import subprocess
+import sys
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -604,11 +605,8 @@ async def execute_web_turn(
                         alt=img.get("alt") or "Generated Image",
                     )
                     saved_media_recs.append(rec)
-                    if auto_open and hasattr(os, "startfile"):
-                        try:
-                            os.startfile(rec["path"])  # type: ignore[attr-defined]
-                        except Exception:
-                            pass
+                    if auto_open:
+                        open_local_path(Path(rec["path"]))
                     await state.broadcast_companion({"type": "MEDIA_ADDED", "item": rec})
             elif ev_type == "TURN_ERROR":
                 code = ev.get("code") or "turn_error"
@@ -1685,29 +1683,50 @@ async def api_switch_profile(request: Request) -> JSONResponse:
     save_config(state.config)
 
     launched = False
-    switch_script = PROJECT_ROOT / "scripts" / "Switch-Profile.ps1"
-    if launch_browser and switch_script.exists():
-        try:
-            subprocess.Popen(
-                [
-                    "powershell",
-                    "-NoProfile",
-                    "-ExecutionPolicy",
-                    "Bypass",
-                    "-File",
-                    str(switch_script),
-                    "-Profile",
-                    profile_id,
-                    "-SkipConfigWrite",
-                ],
-                cwd=str(PROJECT_ROOT),
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-            launched = True
-        except Exception as exc:
-            logger.warning("Failed to launch Switch-Profile.ps1: %s", exc)
+    if launch_browser and sys.platform == "darwin":
+        switch_script = PROJECT_ROOT / "scripts" / "mac" / "switch-profile.sh"
+        if switch_script.exists():
+            try:
+                subprocess.Popen(
+                    [
+                        "bash",
+                        str(switch_script),
+                        "--profile",
+                        profile_id,
+                        "--skip-config-write",
+                    ],
+                    cwd=str(PROJECT_ROOT),
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+                launched = True
+            except Exception as exc:
+                logger.warning("Failed to launch switch-profile.sh: %s", exc)
+    else:
+        switch_script = PROJECT_ROOT / "scripts" / "Switch-Profile.ps1"
+        if launch_browser and switch_script.exists():
+            try:
+                subprocess.Popen(
+                    [
+                        "powershell",
+                        "-NoProfile",
+                        "-ExecutionPolicy",
+                        "Bypass",
+                        "-File",
+                        str(switch_script),
+                        "-Profile",
+                        profile_id,
+                        "-SkipConfigWrite",
+                    ],
+                    cwd=str(PROJECT_ROOT),
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                launched = True
+            except Exception as exc:
+                logger.warning("Failed to launch Switch-Profile.ps1: %s", exc)
 
     snap = state.snapshot()
     await state.broadcast_companion({"type": "STATE", "state": snap})
@@ -1765,19 +1784,166 @@ async def api_switch_chat_mode(request: Request) -> JSONResponse:
     return JSONResponse({"ok": bool(resp.get("ok")), "result": resp, "state": state.snapshot()})
 
 
+def _find_macos_browser_pids(profile_dir: str) -> List[int]:
+    """Find main browser PIDs strictly matching --user-data-dir=<profile_dir> without --type=."""
+    from bridge.mac_proc import find_browser_pids_from_ps
+
+    try:
+        proc = subprocess.run(
+            ["ps", "-ax", "-o", "pid=,command="],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except Exception as exc:
+        logger.warning("Failed to list processes on macOS: %s", exc)
+        return []
+
+    return find_browser_pids_from_ps(proc.stdout or "", profile_dir=Path(profile_dir))
+
+
+def _control_macos_browser_visibility(profile_dir: str, action: str) -> Dict[str, Any]:
+    """Hide/show/toggle dedicated Gemini browser windows on macOS via AppleScript (System Events)."""
+    pids = _find_macos_browser_pids(profile_dir)
+    if not pids:
+        return {
+            "ok": False,
+            "windows": 0,
+            "hidden": False,
+            "error": "未找到当前账号对应的专用 Gemini 浏览器进程。(No matching Gemini browser process found.)",
+        }
+
+    pid_list_as = ", ".join(str(p) for p in pids)
+    applescript = f"""
+set targetPids to {{{pid_list_as}}}
+set act to "{action}"
+set matchedProcs to 0
+set winCount to 0
+set hiddenNow to false
+tell application "System Events"
+    set matchingProcesses to {{}}
+    repeat with pidRef in targetPids
+        set targetPid to contents of pidRef
+        set matchingProcesses to matchingProcesses & (every application process whose unix id is targetPid)
+    end repeat
+    repeat with p in matchingProcesses
+        set matchedProcs to matchedProcs + 1
+        set isVis to visible of p
+        if act is "hide" or (act is "toggle" and isVis is true) then
+            set winCount to winCount + (count of windows of p)
+            set visible of p to false
+            set hiddenNow to true
+        else
+            set visible of p to true
+            set frontmost of p to true
+            set winCount to winCount + (count of windows of p)
+            try
+                repeat with w in windows of p
+                    set pos to position of w
+                    if (item 1 of pos) < -500 or (item 2 of pos) < -500 then
+                        set position of w to {{120, 60}}
+                    end if
+                end repeat
+            end try
+            set hiddenNow to false
+        end if
+    end repeat
+end tell
+return "PROCS=" & matchedProcs & ";COUNT=" & winCount & ";HIDDEN=" & hiddenNow
+"""
+    try:
+        proc = subprocess.run(
+            ["osascript", "-e", applescript],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except Exception as exc:
+        return {"ok": False, "windows": 0, "hidden": False, "error": str(exc)}
+
+    stderr = (proc.stderr or "").strip()
+    if proc.returncode != 0:
+        low_err = stderr.lower()
+        if any(
+            tok in low_err
+            for tok in ("-1719", "-25211", "not allowed assistive access", "assistive", "1002")
+        ):
+            return {
+                "ok": False,
+                "windows": 0,
+                "hidden": False,
+                "error": (
+                    "macOS 辅助功能权限未授权：请在「系统设置 -> 隐私与安全性 -> 辅助功能」"
+                    "中勾选当前终端（Terminal / iTerm2）或 Python 后重试。"
+                    " (macOS Accessibility permission required in System Settings -> Privacy & Security -> Accessibility.)"
+                ),
+            }
+        if any(tok in low_err for tok in ("-1743", "not authorized to send apple events", "not permitted")):
+            return {
+                "ok": False,
+                "windows": 0,
+                "hidden": False,
+                "error": (
+                    "macOS 自动化权限未授权：请在「系统设置 -> 隐私与安全性 -> 自动化」"
+                    "中允许当前终端（Terminal / iTerm2）或 Python 控制 System Events 后重试。"
+                    " (macOS Automation permission required for System Events in System Settings -> Privacy & Security -> Automation.)"
+                ),
+            }
+        return {
+            "ok": False,
+            "windows": 0,
+            "hidden": False,
+            "error": stderr or f"osascript exited with code {proc.returncode}",
+        }
+
+    out = (proc.stdout or "").strip()
+    m_procs = re.search(r"PROCS=(\d+)", out)
+    m_cnt = re.search(r"COUNT=(\d+)", out)
+    m_hid = re.search(r"HIDDEN=(true|false)", out, re.IGNORECASE)
+    procs = int(m_procs.group(1)) if m_procs else (int(m_cnt.group(1)) if m_cnt else 0)
+    win_count = int(m_cnt.group(1)) if m_cnt else 0
+    hidden = (m_hid.group(1).lower() == "true") if m_hid else False
+
+    if procs == 0:
+        return {
+            "ok": False,
+            "windows": 0,
+            "hidden": False,
+            "error": "未在 System Events 中找到对应的专用浏览器图形进程。(No controllable GUI browser process found.)",
+        }
+    if win_count == 0:
+        return {
+            "ok": False,
+            "windows": 0,
+            "hidden": hidden,
+            "error": "专用浏览器进程正在运行，但当前没有可控制的可见窗口（可能仍在启动中或已关闭全部窗口）。(Browser process is running, but no controllable window was found.)",
+        }
+    return {
+        "ok": True,
+        "windows": win_count,
+        "hidden": hidden,
+        "error": "",
+    }
+
+
 @app.post("/api/browser/visibility")
 async def api_browser_visibility(request: Request) -> JSONResponse:
-    """Hide or show the dedicated Gemini Engine browser window via Win32 ShowWindow."""
+    """Hide or show the dedicated Gemini Engine browser window (Win32 on Windows, AppleScript on macOS)."""
     body = await request.json() if request.headers.get("content-length") else {}
     action = str(body.get("action") or "toggle").lower()
     if action not in {"hide", "show", "toggle"}:
         raise HTTPException(status_code=400, detail="action must be hide, show, or toggle")
 
-    if os.name != "nt":
-        return JSONResponse({"ok": False, "error": "Window visibility control is Windows-only."})
-
     profile_id = state.active_profile_id()
-    profile_dir = str((PROFILES_DIR / profile_id).resolve())
+    configured_root = str((state.config.get("profiles") or {}).get("root_dir") or "").strip()
+    profiles_base = Path(configured_root) if configured_root else PROFILES_DIR
+    profile_dir = str((profiles_base / profile_id).resolve())
+
+    if sys.platform == "darwin":
+        return JSONResponse(_control_macos_browser_visibility(profile_dir, action))
+
+    if os.name != "nt":
+        return JSONResponse({"ok": False, "windows": 0, "hidden": False, "error": "Window visibility control is supported on Windows and macOS only."})
 
     # Find top-level windows belonging to msedge/chrome processes launched with this profile dir
     ps_code = f"""
@@ -2040,6 +2206,31 @@ async def api_upload_media(
     )
 
 
+def open_local_path(path: Path) -> Tuple[bool, str]:
+    """Cross-platform helper to open a local file with the OS default application."""
+    try:
+        if sys.platform == "darwin":
+            subprocess.Popen(
+                ["open", str(path)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            return True, ""
+        if os.name == "nt" or hasattr(os, "startfile"):
+            os.startfile(str(path))  # type: ignore[attr-defined]
+            return True, ""
+        if sys.platform.startswith("linux"):
+            subprocess.Popen(
+                ["xdg-open", str(path)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            return True, ""
+        return False, f"Unsupported platform for opening local files: {sys.platform}"
+    except Exception as exc:
+        return False, str(exc)
+
+
 @app.post("/api/media/open")
 async def api_open_media(request: Request) -> JSONResponse:
     body = await request.json()
@@ -2047,10 +2238,10 @@ async def api_open_media(request: Request) -> JSONResponse:
     target = state.media_store.resolve_safe_path(filename)
     if not target:
         raise HTTPException(status_code=404, detail="Media file not found.")
-    if hasattr(os, "startfile"):
-        os.startfile(str(target))  # type: ignore[attr-defined]
+    ok, err = open_local_path(target)
+    if ok:
         return JSONResponse({"ok": True})
-    return JSONResponse({"ok": False, "error": "os.startfile not available"})
+    return JSONResponse({"ok": False, "error": err or "Failed to open media file"})
 
 
 if __name__ == "__main__":

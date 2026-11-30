@@ -7,8 +7,11 @@ import json
 import mimetypes
 import re
 from dataclasses import dataclass, field
+from os.path import expanduser
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+from bridge.features.context_inject import LOCAL_CONTEXT_SEPARATOR
 
 SUPPORTED_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 
@@ -70,7 +73,8 @@ DEFAULT_MODELS: List[Dict[str, Any]] = [
     },
 ]
 
-_IMG_DIRECTIVE_RE = re.compile(r'@img:(?:"([^"]+)"|\'([^\']+)\'|(\S+))')
+_IMG_DIRECTIVE_RE = re.compile(r'@img:(?:"([^"]+)"|\'([^\']+)\'|((?:\\.|[^\s\\])+))')
+_POSIX_SHELL_UNESCAPE_RE = re.compile(r'\\([ \t\'"()\[\]&;<>|*?$`!])')
 _CJK_RE = re.compile(r"[\u3000-\u303f\u3040-\u309f\u30a0-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]")
 _USER_REQUEST_RE = re.compile(r"<USER_REQUEST>\s*([\s\S]*?)\s*</USER_REQUEST>")
 _AGY_WRAPPER_TAGS_RE = re.compile(
@@ -124,11 +128,22 @@ def parse_img_directives(text: str) -> Tuple[str, List[Dict[str, Any]], List[str
     errors: List[str] = []
 
     def _replace(match: re.Match[str]) -> str:
-        raw_path = match.group(1) or match.group(2) or match.group(3) or ""
-        raw_path = raw_path.strip()
+        quoted = match.group(1) or match.group(2)
+        unquoted = match.group(3)
+        raw_path = (quoted or unquoted or "").strip()
         if not raw_path:
             return ""
-        p = Path(raw_path)
+        expanded_path = expanduser(raw_path)
+        if raw_path.startswith("~") and expanded_path == raw_path:
+            errors.append(f"Image not found: `{raw_path}`")
+            return ""
+        p = Path(expanded_path)
+        if (not p.exists() or not p.is_file()) and unquoted and "\\" in raw_path:
+            unescaped = _POSIX_SHELL_UNESCAPE_RE.sub(r"\1", raw_path)
+            alt = Path(expanduser(unescaped))
+            if alt.exists() and alt.is_file():
+                p = alt
+                raw_path = unescaped
         if not p.exists() or not p.is_file():
             errors.append(f"Image not found: `{raw_path}`")
             return ""
@@ -153,10 +168,11 @@ def parse_img_directives(text: str) -> Tuple[str, List[Dict[str, Any]], List[str
             errors.append(f"Failed to read `{raw_path}`: {exc}")
         return ""
 
-    cleaned = _IMG_DIRECTIVE_RE.sub(_replace, text)
+    request_text, separator, context = text.partition(LOCAL_CONTEXT_SEPARATOR)
+    cleaned = _IMG_DIRECTIVE_RE.sub(_replace, request_text)
     # Collapse excessive spaces left behind where directives were stripped, preserving newlines
     cleaned = re.sub(r"[ \t]{2,}", " ", cleaned).strip()
-    return cleaned, images, errors
+    return cleaned + separator + context, images, errors
 
 
 def _extract_parts_text(parts: Any, *, include_function_responses: bool = True) -> List[str]:

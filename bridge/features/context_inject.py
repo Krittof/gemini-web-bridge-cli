@@ -9,17 +9,20 @@ from __future__ import annotations
 import re
 import subprocess
 from dataclasses import dataclass, field
+from os.path import expanduser
 from pathlib import Path
 from typing import List, Tuple
 
 _FILE_MENTION_RE = re.compile(
-    r'@file:(?:"([^"]+)"|\'([^\']+)\'|([^\s]+))',
+    r'@file:(?:"([^"]+)"|\'([^\']+)\'|((?:\\.|[^\s\\])+))',
     re.IGNORECASE,
 )
+_POSIX_SHELL_UNESCAPE_RE = re.compile(r'\\([ \t\'"()\[\]&;<>|*?$`!])')
 _GIT_MENTION_RE = re.compile(r"(?<!\S)@git(?!\S)", re.IGNORECASE)
 
 DEFAULT_MAX_FILE_BYTES = 64_000
 DEFAULT_MAX_GIT_CHARS = 32_000
+LOCAL_CONTEXT_SEPARATOR = "\n\n---\n[Local Context Attached by CLI]\n\n"
 
 
 @dataclass
@@ -96,15 +99,32 @@ def expand_prompt_mentions(
     seen_files: set[Path] = set()
 
     def _replace_file(match: re.Match[str]) -> str:
-        raw_path = (match.group(1) or match.group(2) or match.group(3) or "").strip()
+        quoted = match.group(1) or match.group(2)
+        unquoted = match.group(3)
+        raw_path = (quoted or unquoted or "").strip()
         if not raw_path:
             return match.group(0)
-        candidate = Path(raw_path)
+        expanded_path = expanduser(raw_path)
+        if raw_path.startswith("~") and expanded_path == raw_path:
+            result.warnings.append(f"@file 未找到文件: {raw_path}")
+            return match.group(0)
+        candidate = Path(expanded_path)
         resolved = candidate if candidate.is_absolute() else (cwd / candidate)
         try:
             resolved = resolved.resolve()
         except Exception:
             pass
+        if (not resolved.exists() or not resolved.is_file()) and unquoted and "\\" in raw_path:
+            unescaped = _POSIX_SHELL_UNESCAPE_RE.sub(r"\1", raw_path)
+            alt_cand = Path(expanduser(unescaped))
+            alt_res = alt_cand if alt_cand.is_absolute() else (cwd / alt_cand)
+            try:
+                alt_res = alt_res.resolve()
+            except Exception:
+                pass
+            if alt_res.exists() and alt_res.is_file():
+                resolved = alt_res
+                raw_path = unescaped
         if not resolved.exists() or not resolved.is_file():
             result.warnings.append(f"@file 未找到文件: {raw_path}")
             return match.group(0)
@@ -148,7 +168,7 @@ def expand_prompt_mentions(
 
     if blocks:
         context_blob = "\n\n".join(blocks)
-        result.prompt = f"{cleaned.strip()}\n\n---\n[Local Context Attached by CLI]\n\n{context_blob}"
+        result.prompt = f"{cleaned.strip()}{LOCAL_CONTEXT_SEPARATOR}{context_blob}"
     else:
         result.prompt = cleaned
     return result
