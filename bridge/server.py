@@ -198,11 +198,12 @@ class BridgeState:
         if not self.extensions:
             return None
         target_profile = self.active_profile_id()
-        # Prefer extension matching active profile, strongly preferring live editor_ready & Gemini tab URL
+        # Never fall back to another account's extension when the selected profile is offline.
         matching = [c for c in self.extensions.values() if c.profile_id == target_profile]
-        pool = matching if matching else list(self.extensions.values())
-        pool.sort(key=lambda c: (c.editor_ready, bool(c.url), c.last_seen), reverse=True)
-        return pool[0]
+        if not matching:
+            return None
+        matching.sort(key=lambda c: (c.editor_ready, bool(c.url), c.last_seen), reverse=True)
+        return matching[0]
 
     def resolve_prefix_settings(self) -> Dict[str, Any]:
         mcp = dict(self.config.get("mcp_prefix") or {})
@@ -412,6 +413,21 @@ class BridgeState:
 
 state = BridgeState()
 app = FastAPI(title="Gemini Web Local Bridge", version="1.0.0")
+
+
+# CORS alone does not stop a cross-origin web page from POSTing to localhost.
+# Restrict browser-originated control requests to this bridge's own Companion UI.
+def _trusted_companion_origin(origin: str) -> bool:
+    port = int(state.config.get("port") or 18765)
+    return origin in {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
+
+
+@app.middleware("http")
+async def restrict_browser_control_origins(request: Request, call_next):
+    origin = request.headers.get("origin")
+    if request.url.path.startswith("/api/") and origin and not _trusted_companion_origin(origin):
+        return JSONResponse({"detail": "Untrusted browser origin."}, status_code=403)
+    return await call_next(request)
 
 
 @app.on_event("startup")
@@ -791,7 +807,7 @@ async def stream_turn_chunks(
             model_version=model_alias,
         )
         return
-    logger.info("Extracted latest user text (len=%d): %r", len(parsed.text), parsed.text[:400])
+    logger.info("Extracted latest user text (len=%d)", len(parsed.text))
 
     if parsed.image_errors:
         err_md = "**Image attachment error:**\n" + "\n".join(f"- {e}" for e in parsed.image_errors)
@@ -1032,10 +1048,22 @@ async def stream_turn_chunks(
         return
 
     async with state.turn_lock:
+        ext = state.get_active_extension()
+        if ext is None:
+            yield build_gemini_chunk(
+                "**Gemini Web Bridge is not connected.** The selected profile is offline.",
+                finish_reason="STOP",
+                model_version=model_alias,
+            )
+            return
         # 4) /new or /new <prompt>
         if directive.command == "new":
             try:
-                await state.send_ext_request(ext, {"type": "NEW_CHAT"}, timeout_s=20.0)
+                opened = await state.send_ext_request(ext, {"type": "NEW_CHAT"}, timeout_s=45.0)
+                if opened.get("type") != "NEW_CHAT_DONE" or not opened.get("ok"):
+                    detail = str(opened.get("error") or "Could not open a fresh Gemini Web conversation.")[:200]
+                    yield build_gemini_chunk(f"Failed to open new chat: {detail}", finish_reason="STOP", model_version=model_alias)
+                    return
             except Exception as exc:
                 yield build_gemini_chunk(f"Failed to open new chat: `{exc}`", finish_reason="STOP", model_version=model_alias)
                 return
@@ -1602,6 +1630,10 @@ async def serve_media(filename: str) -> FileResponse:
 
 @app.websocket("/ws/companion")
 async def companion_websocket(ws: WebSocket) -> None:
+    origin = ws.headers.get("origin")
+    if origin and not _trusted_companion_origin(origin):
+        await ws.close(code=1008)
+        return
     await ws.accept()
     state.companions.append(ws)
     try:
@@ -1769,11 +1801,16 @@ async def api_switch_profile(request: Request) -> JSONResponse:
     body = await request.json()
     profile_id = str(body.get("id") or "").strip()
     launch_browser = bool(body.get("launch", True))
+    if state.turn_lock.locked():
+        raise HTTPException(status_code=409, detail="Wait for the current response before switching accounts.")
     profiles = state.config.get("profiles") or {}
     items = profiles.get("items") or {}
     if profile_id not in items:
         raise HTTPException(status_code=404, detail=f"Unknown profile '{profile_id}'.")
 
+    if profile_id != state.active_profile_id():
+        # Reset session metrics & pending handoff brief so context never leaks across accounts.
+        state.session = SessionMetrics()
     profiles["active"] = profile_id
     state.config["profiles"] = profiles
     (PROFILES_DIR / profile_id).mkdir(parents=True, exist_ok=True)
@@ -2349,4 +2386,5 @@ if __name__ == "__main__":
     port = int(cfg.get("port") or 18765)
     pid_path = LOGS_DIR / "bridge.pid"
     pid_path.write_text(str(os.getpid()), encoding="utf-8")
-    uvicorn.run(app, host=host, port=port, log_level="info")
+    # Disable Uvicorn access_log so WebSocket URLs containing ?token=... are never logged.
+    uvicorn.run(app, host=host, port=port, log_level="warning", access_log=False)

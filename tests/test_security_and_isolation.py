@@ -1,0 +1,98 @@
+"""Core security, origin protection, and multi-profile isolation tests."""
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+from bridge import server
+
+
+def test_get_active_extension_never_falls_back_to_another_account(monkeypatch):
+    other = SimpleNamespace(profile_id="other", editor_ready=True, url="https://gemini.google.com/app", last_seen=9)
+    selected = SimpleNamespace(profile_id="work", editor_ready=False, url="", last_seen=1)
+    monkeypatch.setattr(server.state, "config", {"profiles": {"active": "work"}})
+    monkeypatch.setattr(server.state, "extensions", {"other": other})
+    assert server.state.get_active_extension() is None
+    server.state.extensions["work"] = selected
+    assert server.state.get_active_extension() is selected
+
+
+def test_busy_account_switch_and_untrusted_browser_origins_blocked(monkeypatch):
+    config = {"port": 18765, "profiles": {"active": "default", "items": {"default": {}, "work": {}}}}
+    monkeypatch.setattr(server.state, "config", config)
+    monkeypatch.setattr(server.state, "turn_lock", SimpleNamespace(locked=lambda: True))
+    with TestClient(server.app) as client:
+        # Busy turn_lock blocks profile switch with 409
+        r = client.post("/api/profiles/switch", json={"id": "work", "launch": False})
+        assert r.status_code == 409
+        assert config["profiles"]["active"] == "default"
+
+        # Untrusted Origin blocked with 403 on /api/*
+        r = client.post(
+            "/api/profiles/switch",
+            headers={"origin": "https://untrusted.example"},
+            json={"id": "work", "launch": False},
+        )
+        assert r.status_code == 403
+
+        # Trusted Companion UI origin passes Origin check (hits 409 due to turn_lock)
+        r = client.post(
+            "/api/profiles/switch",
+            headers={"origin": "http://127.0.0.1:18765"},
+            json={"id": "work", "launch": False},
+        )
+        assert r.status_code == 409
+
+        # Untrusted Origin blocked on /ws/companion
+        with pytest.raises(WebSocketDisconnect):
+            with client.websocket_connect("/ws/companion", headers={"origin": "https://untrusted.example"}):
+                pass
+
+
+def test_profile_switch_resets_session_metrics(monkeypatch, tmp_path):
+    config = {"port": 18765, "profiles": {"active": "default", "items": {"default": {}, "work": {}}}}
+    monkeypatch.setattr(server.state, "config", config)
+    monkeypatch.setattr(server.state, "turn_lock", asyncio.Lock())
+    monkeypatch.setattr(server, "PROFILES_DIR", tmp_path)
+    monkeypatch.setattr(server, "save_config", lambda cfg: None)
+    monkeypatch.setattr(server.state, "broadcast_companion", AsyncMock())
+    server.state.session = server.SessionMetrics()
+    server.state.session.pending_handoff_brief = "sensitive brief from default"
+    server.state.session.last_failed_prompt = "secret prompt"
+    server.state.session.turn_count = 5
+
+    with TestClient(server.app) as client:
+        r = client.post("/api/profiles/switch", json={"id": "work", "launch": False})
+        assert r.status_code == 200
+        assert config["profiles"]["active"] == "work"
+        assert server.state.session.pending_handoff_brief == ""
+        assert server.state.session.last_failed_prompt == ""
+        assert server.state.session.turn_count == 0
+
+
+def test_failed_new_chat_stops_before_sending_prompt(monkeypatch):
+    ext = SimpleNamespace(profile_id="work", editor_ready=True, url="https://gemini.google.com/app", last_seen=1)
+    monkeypatch.setattr(server.state, "config", {"profiles": {"active": "work"}})
+    monkeypatch.setattr(server.state, "extensions", {"work": ext})
+    monkeypatch.setattr(server.state, "turn_lock", asyncio.Lock())
+    sender = AsyncMock(return_value={"type": "NEW_CHAT_DONE", "ok": False, "error": "New chat button not found."})
+    monkeypatch.setattr(server.state, "send_ext_request", sender)
+    called_execute = []
+
+    async def fake_execute(*_args, **_kwargs):
+        called_execute.append(True)
+        yield {"kind": "done"}
+
+    monkeypatch.setattr(server, "execute_web_turn", fake_execute)
+    body = {"contents": [{"role": "user", "parts": [{"text": "/new hello"}]}]}
+
+    async def collect():
+        return [x async for x in server.stream_turn_chunks(body, "gemini-web")]
+
+    chunks = asyncio.run(collect())
+    assert any("Failed to open new chat" in str(c) for c in chunks)
+    assert sender.await_count == 1
+    assert called_execute == []

@@ -1073,7 +1073,15 @@
     // NEVER from Task-mode trajectory / thought blocks above the answer!
     const collectNonNested = function (nodes) {
       const list = Array.from(nodes).filter(function (el) {
-        return isVisible(el) && !isInsideThoughtNode(el);
+        if (!el.isConnected || isInsideThoughtNode(el)) return false;
+        // Background/occluded Chromium windows can report a zero-size bounding rect
+        // even when answer text is present. Check CSS visibility instead of geometry.
+        for (let cur = el; cur && cur !== container.parentElement; cur = cur.parentElement) {
+          const style = window.getComputedStyle(cur);
+          if (!style || style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0' ||
+              cur.hidden || cur.getAttribute('aria-hidden') === 'true') return false;
+        }
+        return true;
       });
       return list.filter(function (el) {
         return !list.some(function (other) { return other !== el && other.contains(el); });
@@ -1310,6 +1318,11 @@
   }
 
   async function openNewChat(noHardReload) {
+    const currentEditor = findEditor();
+    if (/^\/app\/?$/.test(location.pathname) && currentEditor &&
+        countExistingUserTurns() === 0 && !normText(currentEditor.innerText || '')) {
+      return noHardReload ? true : { ok: true, url: location.href };
+    }
     const selectors = [
       '[data-test-id="new-chat-button"]',
       'a[aria-label*="New chat" i]',
@@ -1329,19 +1342,21 @@
       }
     }
     if (!clicked) {
-      if (noHardReload) return false;
-      window.location.href = 'https://gemini.google.com/app';
-      return { ok: true, navigated: true, url: 'https://gemini.google.com/app' };
+      return noHardReload ? false : { ok: false, error: 'New chat button not found.' };
     }
 
     // Wait up to 6s for composer to be ready and old turns cleared
     const deadline = Date.now() + 6000;
+    let ready = false;
     while (Date.now() < deadline) {
       await sleep(200);
       const ed = findEditor();
-      if (ed && countExistingUserTurns() === 0) break;
+      if (ed && countExistingUserTurns() === 0) {
+        ready = true;
+        break;
+      }
     }
-    return noHardReload ? true : { ok: true, url: location.href };
+    return noHardReload ? ready : { ok: ready, url: location.href, error: ready ? '' : 'New chat is not ready.' };
   }
 
   /* ------------------------------------------------ Main Turn Execution */
@@ -1425,6 +1440,16 @@
         insertTextAtCursor(editor, text);
       }
 
+      if (text && !(editor.innerText || '').trim()) {
+        sendBridgeEvent({
+          type: 'TURN_ERROR',
+          turnId: turnId,
+          code: 'input_failed',
+          error: 'Could not enter the prompt into the Gemini composer.'
+        });
+        return;
+      }
+
       await sleep(60);
       sendBridgeEvent({ type: 'TURN_STAGE', turnId: turnId, stage: 'sending' });
 
@@ -1445,12 +1470,37 @@
         editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
         await sleep(800);
         // If neither response container grew nor Stop button appeared, fail fast instead of hanging!
-        if (!isStopButtonVisible() && getResponseContainers().length <= beforeRespCount) {
+        if (!isStopButtonVisible() && getResponseContainers().length <= beforeRespCount && countExistingUserTurns() <= existingUserTurns) {
           sendBridgeEvent({
             type: 'TURN_ERROR',
             turnId: turnId,
             code: 'send_failed',
             error: 'Could not submit prompt (Send button stayed disabled — please restore the Gemini browser window from minimized/hidden state).'
+          });
+          return;
+        }
+      } else {
+        // A visible button click does not always mean Angular accepted the submit;
+        // wait briefly for the page to acknowledge the new turn before streaming.
+        const ackDeadline = Date.now() + 6000;
+        while (
+          Date.now() < ackDeadline &&
+          !isStopButtonVisible() &&
+          getResponseContainers().length <= beforeRespCount &&
+          countExistingUserTurns() <= existingUserTurns
+        ) {
+          await sleep(250);
+        }
+        if (
+          !isStopButtonVisible() &&
+          getResponseContainers().length <= beforeRespCount &&
+          countExistingUserTurns() <= existingUserTurns
+        ) {
+          sendBridgeEvent({
+            type: 'TURN_ERROR',
+            turnId: turnId,
+            code: 'send_failed',
+            error: 'Gemini did not accept the submitted prompt. Check the page and try again.'
           });
           return;
         }
@@ -1656,7 +1706,11 @@
           ) {
             // Fallback: if Gemini finished without matching primary .markdown selector, grab innerText
             const fallbackTxt = targetResp ? normText(targetResp.innerText || '') : '';
-            finish(null, fallbackTxt || '(Gemini Web returned an empty response)');
+            // The UI can render only the speaker label before the answer arrives.
+            // Keep waiting instead of treating that placeholder as a completed response.
+            if (fallbackTxt && !/^gemini\s*(?:说|said)\s*[:：]?$/i.test(fallbackTxt)) {
+              finish(null, fallbackTxt);
+            }
           }
         }
 
