@@ -268,6 +268,9 @@ flowchart LR
   # 直接管道传日志或代码片段，输出结构化 JSON（含 answer 与 thoughts）
   Get-Content .\error.log | .\venv\Scripts\python.exe bridge\cli.py -p "定位报错根因并给出修复补丁" --json
   ```
+- **进阶玩法：作为 Claude Code / Codex / Antigravity 的零成本「第二大脑」（附现成 Skill 模板）**：
+  - 无需安装任何插件、无需改动代码——只要本桥接在后台运行，把仓库内置的纯文档 Skill 模板 [`examples/skill/gemini-web-assistant/SKILL.md`](examples/skill/gemini-web-assistant/SKILL.md) 复制到你的主 Agent 的 `skills/` 目录即可开箱即用。
+  - 之后你的主 Agent 在写代码时，就可以随时通过 `bridge/cli.py -p ... --json` 召唤本机 Gemini 网页端帮忙做 `/web` 联网查证、Diff 代码二审、长日志排错或 `@img:` 截图分析。
 
 ---
 

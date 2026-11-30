@@ -266,6 +266,9 @@ Beyond the built-in TUI CLI, the bridge also exposes a **local-only (`127.0.0.1`
   # Pipe logs or code snippets directly into CLI and parse structured JSON (answer + thoughts)
   Get-Content .\error.log | .\venv\Scripts\python.exe bridge\cli.py -p "Identify root cause and suggest a minimal fix" --json
   ```
+- **Bonus workflow — Use as a Zero-API-Cost "Second Brain" inside Claude Code / Codex / Antigravity (Ready-to-Use Skill)**:
+  - Keep this bridge running in the background and drop the bundled pure-Markdown Skill template [`examples/skill/gemini-web-assistant/SKILL.md`](examples/skill/gemini-web-assistant/SKILL.md) into your host agent's `skills/` directory (no plugin installation or code changes required).
+  - Your main coding agent can then delegate Google Search (`/web`), second-opinion diff reviews, long-log diagnosis, or screenshot inspection (`@img:`) directly to your local Gemini Web subscription via `bridge/cli.py -p ... --json`.
 
 ---
 
