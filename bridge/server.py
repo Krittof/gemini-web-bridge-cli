@@ -1668,6 +1668,7 @@ Add-Type @"
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Text;
 public class WinVis {{
     public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
     [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
@@ -1680,6 +1681,8 @@ public class WinVis {{
     [DllImport("user32.dll", EntryPoint="GetWindowLongPtr")] public static extern IntPtr GetWindowLongPtr64(IntPtr hWnd, int nIndex);
     [DllImport("user32.dll", EntryPoint="SetWindowLongPtr")] public static extern IntPtr SetWindowLongPtr64(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowTextLength(IntPtr hWnd);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
     [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
     public struct RECT {{ public int Left; public int Top; public int Right; public int Bottom; }}
     public static void SetTaskbarVisible(IntPtr hWnd, bool showOnTaskbar) {{
@@ -1702,6 +1705,16 @@ public class WinVis {{
             uint pid;
             GetWindowThreadProcessId(hWnd, out pid);
             if (pids.Contains(pid) && GetWindow(hWnd, 4) == IntPtr.Zero && GetWindowTextLength(hWnd) > 0) {{
+                var cls = new StringBuilder(128);
+                GetClassName(hWnd, cls, cls.Capacity);
+                if (!string.Equals(cls.ToString(), "Chrome_WidgetWin_1", StringComparison.Ordinal)) {{
+                    return true;
+                }}
+                var title = new StringBuilder(256);
+                GetWindowText(hWnd, title, title.Capacity);
+                if (title.ToString().IndexOf("UIProxy", StringComparison.OrdinalIgnoreCase) >= 0) {{
+                    return true;
+                }}
                 res.Add(hWnd);
             }}
             return true;
@@ -1717,12 +1730,22 @@ Get-CimInstance Win32_Process -Filter "Name='msedge.exe' OR Name='chrome.exe'" |
 }} | ForEach-Object {{ [void]$pids.Add([uint32]$_.ProcessId) }}
 $wins = [WinVis]::FindForPids($pids)
 $act = '{action}'
+$shouldHide = ($act -eq 'hide')
+if ($act -eq 'toggle') {{
+    $anyOnScreen = $false
+    foreach ($h in $wins) {{
+        $r = New-Object WinVis+RECT
+        [void][WinVis]::GetWindowRect($h, [ref]$r)
+        if (($r.Left -ge -1000) -and [WinVis]::IsWindowVisible($h)) {{
+            $anyOnScreen = $true
+            break
+        }}
+    }}
+    $shouldHide = $anyOnScreen
+}}
 $hiddenNow = $false
 foreach ($h in $wins) {{
-    $r = New-Object WinVis+RECT
-    [void][WinVis]::GetWindowRect($h, [ref]$r)
-    $isOffScreen = ($r.Left -lt -1000) -or (-not [WinVis]::IsWindowVisible($h))
-    if ($act -eq 'hide' -or ($act -eq 'toggle' -and -not $isOffScreen)) {{
+    if ($shouldHide) {{
         # Hide completely from desktop AND Windows Taskbar (WS_EX_TOOLWINDOW) while keeping non-minimized/visible off-screen
         # so Chromium stays 100% unthrottled in the background!
         [WinVis]::SetTaskbarVisible($h, $false)
@@ -1745,6 +1768,7 @@ Write-Output ("COUNT=" + $wins.Count + ";HIDDEN=" + $hiddenNow)
             capture_output=True,
             text=True,
             timeout=10,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         out = (proc.stdout or "").strip()
         m_cnt = re.search(r"COUNT=(\d+)", out)
