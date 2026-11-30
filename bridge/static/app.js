@@ -91,6 +91,9 @@
       toastHandoffDone: '滚存交接完成！新对话已就绪',
       toastNeedProfileId: '请输入账号 ID（字母/数字/-/_）',
       toastSelectModel: '请先选择一个模型',
+      updateAvailable: (latest, cur) => `✦ 发现新版本 v${latest}（当前 v${cur}）· 在 CLI 输入 /update 安全升级`,
+      updateReleaseNotes: '查看更新日志',
+      extOutdated: (ver, minVer) => `⚠ 扩展版本 (${ver}) 低于桥接要求 (v${minVer})，请在 edge://extensions 点击刷新扩展图标。`,
     },
     en: {
       title: 'Gemini Web Bridge',
@@ -181,6 +184,9 @@
       toastHandoffDone: 'Handoff complete! Fresh chat ready.',
       toastNeedProfileId: 'Enter a profile ID (letters/numbers/-/_)',
       toastSelectModel: 'Select a model first',
+      updateAvailable: (latest, cur) => `✦ New version v${latest} available (current v${cur}) · run /update in CLI`,
+      updateReleaseNotes: 'Release notes',
+      extOutdated: (ver, minVer) => `⚠ Extension (${ver}) is older than required (v${minVer}). Click Reload in edge://extensions.`,
     },
   };
 
@@ -250,6 +256,8 @@
     const aa = (ext && ext.aa_stats) || {};
     $('aaBadge').textContent = `AA: ${aa.todayClicks || 0}/${aa.totalClicks || 0}`;
     $('tabUrl').textContent = (ext && ext.url) ? ext.url : tr('noTab');
+
+    renderUpdateBanners(st.update, st);
 
     // Profiles dropdown
     const profCfg = (st.config && st.config.profiles) || { active: 'default', items: {} };
@@ -731,8 +739,51 @@
     ws.onclose = () => setTimeout(connectCompanionWS, 2000);
   }
 
+  let latestUpdateInfo = null;
+
+  function renderUpdateBanners(upd, st) {
+    if (upd) latestUpdateInfo = upd;
+    const info = upd || latestUpdateInfo;
+    const updEl = $('updateBanner');
+    if (updEl) {
+      if (info && info.has_update && info.latest_version && !info.disabled) {
+        const cur = info.current_version || (st && st.bridge_version) || '';
+        const text = typeof tr('updateAvailable') === 'function'
+          ? tr('updateAvailable')(info.latest_version, cur)
+          : `v${info.latest_version}`;
+        updEl.innerHTML = '';
+        updEl.appendChild(document.createTextNode(text + ' '));
+        if (info.release_url) {
+          const a = document.createElement('a');
+          a.href = info.release_url;
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          a.textContent = tr('updateReleaseNotes');
+          updEl.appendChild(a);
+        }
+        updEl.classList.remove('hidden');
+      } else {
+        updEl.classList.add('hidden');
+      }
+    }
+
+    const extEl = $('extOutdatedBanner');
+    if (extEl && st) {
+      if (st.extension_connected && st.extension_outdated && st.extension) {
+        const msg = typeof tr('extOutdated') === 'function'
+          ? tr('extOutdated')(st.extension.version || '?', st.min_extension_version || '')
+          : 'Extension outdated';
+        extEl.textContent = msg;
+        extEl.classList.remove('hidden');
+      } else {
+        extEl.classList.add('hidden');
+      }
+    }
+  }
+
   applyStaticI18n();
   api('/api/state').then(renderState).catch(() => {});
+  api('/api/update/check').then((upd) => renderUpdateBanners(upd, currentState)).catch(() => {});
   loadMedia();
   connectCompanionWS();
 })();

@@ -39,6 +39,7 @@ from .memory import (
     wrap_prompt_with_memory,
 )
 from .plan_mode import PlanState, build_plan_execution_prompt, build_plan_prompt
+from .updater import APP_VERSION, check_for_updates, run_safe_update
 
 SendTurnCallback = Callable[[str], Tuple[int, str]]
 FetchStateCallback = Callable[[], Optional[Dict[str, Any]]]
@@ -205,6 +206,10 @@ class FeatureRouter:
             self._handle_goal(arg, console, client, base_url, send_turn, fetch_state)
             return True, None
 
+        if cmd == "/update":
+            self._handle_update(arg, console, fetch_state)
+            return True, None
+
         # Check user-defined custom slash commands
         self.reload_custom_commands()
         if cmd in self.custom_commands:
@@ -247,6 +252,41 @@ class FeatureRouter:
         for cp in items[:15]:
             tbl.add_row(cp.checkpoint_id, cp.commit_hash[:8], cp.created_at, cp.note)
         console.print(tbl)
+
+    def _handle_update(self, arg: str, console: Console, fetch_state: FetchStateCallback) -> None:
+        tokens = set(arg.lower().split()) if arg else set()
+        st = fetch_state() or {}
+        cfg = st.get("config") if isinstance(st.get("config"), dict) else None
+
+        if "--check" in tokens or "check" in tokens:
+            console.print(f"[#60a5fa]正在检查 GitHub 最新版本（当前 v{APP_VERSION}）...[/]")
+            res = check_for_updates(self.project_root, current_version=APP_VERSION, config=cfg, force=True)
+            if res.disabled:
+                console.print(
+                    "[#94a3b8]版本检查已关闭（config.json 中 check_updates=false 或设置了 GWB_NO_UPDATE_CHECK=1）。[/]"
+                )
+                return
+            if res.error:
+                console.print(f"[#eab308]无法连接 GitHub Releases 检查更新: {res.error}[/]")
+                return
+            if res.has_update and res.latest_version:
+                console.print(
+                    f"[bold #22c55e]✦ 发现新版本 v{res.latest_version}[/] [#94a3b8]（当前 v{APP_VERSION}）[/]\n"
+                    f"[#94a3b8]更新日志: {res.release_url}[/]\n"
+                    "[#60a5fa]输入 /update 即可安全拉取更新（100% 保留 profiles/、config.json 与 secrets.json）。[/]"
+                )
+            else:
+                ver_label = f"v{res.latest_version}" if res.latest_version else f"v{APP_VERSION}"
+                console.print(f"[#22c55e]当前已是最新版本 (v{APP_VERSION} / 远端 {ver_label})。[/]")
+            return
+
+        console.print("[#60a5fa]正在安全拉取最新版本 (git pull --ff-only origin main)...[/]")
+        out = run_safe_update(self.project_root)
+        if not out.ok:
+            console.print(f"[#eab308]{out.message}[/]")
+            return
+        style = "#22c55e" if out.updated else "#94a3b8"
+        console.print(f"[{style}]{out.message}[/]")
 
     def _handle_plan(
         self,

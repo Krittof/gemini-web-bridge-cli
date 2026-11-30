@@ -523,6 +523,7 @@ def test_stop_bridge_sh_preserves_unrelated_pid_and_port_occupant(tmp_path: Path
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash shell script test")
 @pytest.mark.parametrize("script", ["stop-bridge.sh", "stop-all.sh"])
 def test_macos_stop_timeout_never_forces_kill(tmp_path: Path, script: str) -> None:
     import os

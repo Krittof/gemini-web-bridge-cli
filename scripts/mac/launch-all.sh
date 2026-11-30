@@ -123,13 +123,11 @@ if [[ -z "$ENGINE_PIDS" ]] && ! is_ext_connected "$HEALTH_JSON"; then
   done
 fi
 
-# Hide dedicated browser window in the background (best-effort)
-if [[ "$HIDE_BROWSER" -eq 1 || "$HIDE_BROWSER" -eq 0 ]]; then
-  curl --noproxy '*' -fsS --max-time 5 \
-    -X POST "${BASE_URL}/api/browser/visibility" \
-    -H "Content-Type: application/json" \
-    -d '{"action":"hide"}' >/dev/null 2>&1 || true
-fi
+# Always hide dedicated browser window in the background on startup (best-effort; matches Windows Launch-All.ps1)
+curl --noproxy '*' -fsS --max-time 5 \
+  -X POST "${BASE_URL}/api/browser/visibility" \
+  -H "Content-Type: application/json" \
+  -d '{"action":"hide"}' >/dev/null 2>&1 || true
 
 # 3. Companion mini-window is opened on demand via `/ui` (or pass --with-companion)
 if [[ "$WITH_COMPANION" -eq 1 && "$NO_COMPANION" -eq 0 ]]; then

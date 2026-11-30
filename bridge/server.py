@@ -32,6 +32,13 @@ from bridge.gemini_sse import (
     parse_slash_directive,
 )
 from bridge.media_store import MediaStore
+from bridge.features.updater import (
+    APP_VERSION as BRIDGE_VERSION,
+    MIN_EXTENSION_VERSION,
+    check_for_updates,
+    is_extension_outdated,
+    read_cached_update_status,
+)
 from bridge.protocols.openai_chat import (
     build_openai_chat_completion,
     build_openai_models_response,
@@ -306,8 +313,19 @@ class BridgeState:
         elif self.session.turn_count >= soft_turns or est_total >= soft_tok:
             level = "soft"
 
+        cached_update = read_cached_update_status(
+            PROJECT_ROOT,
+            current_version=BRIDGE_VERSION,
+            config=self.config,
+        )
+        ext_outdated = bool(ext and is_extension_outdated(ext.version, MIN_EXTENSION_VERSION))
+
         return {
             "ok": True,
+            "bridge_version": BRIDGE_VERSION,
+            "min_extension_version": MIN_EXTENSION_VERSION,
+            "extension_outdated": ext_outdated,
+            "update": cached_update.to_dict() if cached_update else None,
             "uptime_s": int(time.time() - self.started_at),
             "active_profile": self.active_profile_id(),
             "extension_connected": ext is not None,
@@ -1602,11 +1620,25 @@ async def api_health() -> JSONResponse:
     return JSONResponse(
         {
             "ok": True,
+            "version": BRIDGE_VERSION,
+            "min_extension_version": MIN_EXTENSION_VERSION,
             "extension_connected": state.get_active_extension() is not None,
             "active_profile": state.active_profile_id(),
             "uptime_s": int(time.time() - state.started_at),
         }
     )
+
+
+@app.get("/api/update/check")
+async def api_update_check(force: bool = False) -> JSONResponse:
+    res = await asyncio.to_thread(
+        check_for_updates,
+        PROJECT_ROOT,
+        current_version=BRIDGE_VERSION,
+        config=state.config,
+        force=force,
+    )
+    return JSONResponse(res.to_dict())
 
 
 @app.get("/api/state")
@@ -1940,7 +1972,7 @@ async def api_browser_visibility(request: Request) -> JSONResponse:
     profile_dir = str((profiles_base / profile_id).resolve())
 
     if sys.platform == "darwin":
-        return JSONResponse(_control_macos_browser_visibility(profile_dir, action))
+        return JSONResponse(await asyncio.to_thread(_control_macos_browser_visibility, profile_dir, action))
 
     if os.name != "nt":
         return JSONResponse({"ok": False, "windows": 0, "hidden": False, "error": "Window visibility control is supported on Windows and macOS only."})

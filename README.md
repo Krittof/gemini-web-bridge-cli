@@ -7,7 +7,7 @@
 <p align="left">
   <a href="https://github.com/Krittof/gemini-web-bridge-cli/releases/latest"><img src="https://img.shields.io/github/v/release/Krittof/gemini-web-bridge-cli?color=2563eb&label=Release" alt="Latest Release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-22c55e" alt="MIT License" /></a>
-  <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-0ea5e9" alt="Windows 10/11" />
+  <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20macOS-0ea5e9" alt="Windows 10/11 | macOS" />
   <img src="https://img.shields.io/badge/Python-3.10%2B-3b82f6" alt="Python 3.10+" />
   <img src="https://img.shields.io/badge/OpenAI%20API-127.0.0.1%20Local-8b5cf6" alt="OpenAI Local Adapter" />
   <img src="https://img.shields.io/badge/No%20Cookie%20Scraping-Not%20a%20Reverse%20Proxy-14b8a6" alt="Not a Reverse Proxy" />
@@ -43,11 +43,18 @@ Then simply **double-click `Gemini-Web-CLI`** on your Desktop to launch.
 Upgrade my existing local gemini-web-bridge-cli folder to the latest version without touching profiles/, config.json, or secrets.json: run .\scripts\Stop-All.ps1 first, then git pull origin main, sync dependencies via .\venv\Scripts\pip.exe install -r requirements.txt, and verify .\venv\Scripts\pytest.exe -q passes. Remind me afterward to click Reload on the extension card in edge://extensions if extension files changed (do not open a browser or sign into Google).
 ```
 
-**Or upgrade directly in PowerShell (inside the project folder):**
+**Or upgrade directly in Terminal / PowerShell (inside the project folder):**
+- **Inside CLI (v1.3.0+)**: simply run **`/update`** (or `/update --check` to check first).
+- **Windows (PowerShell)**:
 ```powershell
+# v1.3.0+: .\Update.ps1   |   v1.0-v1.2 one-liner:
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Stop-All.ps1; git pull origin main; .\venv\Scripts\pip.exe install -r requirements.txt; .\venv\Scripts\pytest.exe -q
 ```
-*Note: If extension scripts were updated, click the Reload icon on the extension card in `edge://extensions` once.*
+- **macOS (Terminal)**:
+```bash
+./scripts/mac/update.sh
+```
+*Note: Starting in v1.3.0, CLI & `/ui` perform a lightweight, 24h-cached, read-only GitHub Releases check (disable anytime via `"check_updates": false` in `config.json` or `GWB_NO_UPDATE_CHECK=1`) and warn you if your browser extension needs a one-click Reload in `edge://extensions` / `chrome://extensions`.*
 
 ---
 
@@ -156,6 +163,7 @@ Want Gemini Web to read/edit files and run commands on your PC like a full codin
 | **`/checkpoint`** | Safety | Non-destructive Git snapshots (`/checkpoint save [note]`, `list`, `restore <id>`); auto-created before `/goal` runs |
 | **`/init`** / **`/memory`** | Memory | `/init` scaffolds `GEMINI.md`; first turn auto-loads `GEMINI.md`/`AGENTS.md` (`/memory on\|off`) |
 | **`/commands`** | Custom | Auto-loads custom slash commands from `<cwd>/.gemini-bridge/commands/*.md` with `$ARGUMENTS` expansion |
+| **`/update`** | Updates | Check GitHub Releases (`/update --check`) or safely fast-forward upgrade (`git pull --ff-only`) while preserving login & config |
 | **`@file:<path>`** / **`@git`** | Context | Inject local source files or `git status + diff` directly into prompts — **works without MCP** |
 | **`?`** / **`/help`** | Help | Open the built-in beginner Quick Guide box & full command table |
 | **`/history`** (or `/resume`) | Sessions | List your 25 most recent Gemini Web chats; `/history 2` or `/resume <keyword>` switches to & continues that chat |

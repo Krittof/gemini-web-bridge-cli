@@ -7,7 +7,7 @@
 <p align="left">
   <a href="https://github.com/Krittof/gemini-web-bridge-cli/releases/latest"><img src="https://img.shields.io/github/v/release/Krittof/gemini-web-bridge-cli?color=2563eb&label=Release" alt="Latest Release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-22c55e" alt="MIT License" /></a>
-  <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-0ea5e9" alt="Windows 10/11" />
+  <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20macOS-0ea5e9" alt="Windows 10/11 | macOS" />
   <img src="https://img.shields.io/badge/Python-3.10%2B-3b82f6" alt="Python 3.10+" />
   <img src="https://img.shields.io/badge/OpenAI%20API-127.0.0.1%20Local-8b5cf6" alt="OpenAI Local Adapter" />
   <img src="https://img.shields.io/badge/No%20Cookie%20Scraping-Not%20a%20Reverse%20Proxy-14b8a6" alt="Not a Reverse Proxy" />
@@ -43,11 +43,18 @@ git clone https://github.com/Krittof/gemini-web-bridge-cli.git; cd gemini-web-br
 请在我的本地 gemini-web-bridge-cli 目录中帮我升级到最新版（不要删除或改动 profiles/、config.json、secrets.json）：先运行 .\scripts\Stop-All.ps1 停止旧进程，再执行 git pull origin main 拉取最新代码，用 .\venv\Scripts\pip.exe install -r requirements.txt 同步依赖并运行 .\venv\Scripts\pytest.exe -q 验证全部通过；完成后提醒我如果扩展有更新请在 edge://extensions 点一下刷新图标（无需你操作浏览器或重新登录）。
 ```
 
-**PowerShell 一行直接更新（在项目目录内运行）：**
+**直接终端一键更新（在项目目录内运行）：**
+- **CLI 内置（v1.3.0+）**：直接输入 **`/update`**（或先输 `/update --check` 检查版本）。
+- **Windows（PowerShell）**：
 ```powershell
+# v1.3.0+ 可直接运行 .\Update.ps1；v1.0-v1.2 老版本一行升级：
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Stop-All.ps1; git pull origin main; .\venv\Scripts\pip.exe install -r requirements.txt; .\venv\Scripts\pytest.exe -q
 ```
-*注：如本版更新了扩展脚本，拉取后在 `edge://extensions` 点一下本扩展卡片上的刷新图标即可。*
+- **macOS（终端）**：
+```bash
+./scripts/mac/update.sh
+```
+*注：从 v1.3.0 起，CLI 与伴生窗 `/ui` 会在后台做轻量的 24 小时缓存只读版本检查（可在 `config.json` 设 `"check_updates": false` 或环境变量 `GWB_NO_UPDATE_CHECK=1` 彻底关闭），并在浏览器扩展版本滞后时主动提醒你去 `edge://extensions` 点一下刷新图标。*
 
 ---
 
@@ -156,6 +163,7 @@ cd gemini-web-bridge-cli
 | **`/checkpoint`** | 快照 | 非侵入 Git 安全快照管理（`/checkpoint save [备注]`、`list`、`restore <id>`）；`/goal` 启动前默认自动打快照 |
 | **`/init`** / **`/memory`** | 记忆 | `/init` 扫描仓库生成 `GEMINI.md`；新会话首轮自动加载 `GEMINI.md`/`AGENTS.md`（可用 `/memory on\|off` 开关） |
 | **`/commands`** | 扩展 | 自动加载 `<当前目录>/.gemini-bridge/commands/*.md` 自定义斜杠命令（支持 `$ARGUMENTS` 参数替换），实时注册到 `/` 菜单 |
+| **`/update`** | 升级 | 检查 GitHub 最新版（`/update --check`）或安全快速前进升级（`git pull --ff-only`），完整保留登录态与配置 |
 | **`@file:<路径>`** / **`@git`** | 上下文 | **无需 MCP** 即可在对话中直接注入本地源码文件（含空格加引号）或当前 `git status + diff` |
 | **`?`** / **`/help`** | 帮助 | 弹出新手 4 步速览提示框与全部指令说明表 |
 | **`/history`**（或 `/resume`） | 会话 | 列出网页端最近 25 条历史会话；`/history 2` 或 `/resume <关键词>` 切换并续接历史对话 |

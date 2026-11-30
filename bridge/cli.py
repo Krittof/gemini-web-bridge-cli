@@ -56,7 +56,16 @@ PROJECT_ROOT = Path(os.environ.get("GEMINI_BRIDGE_ROOT", Path(__file__).resolve(
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from bridge.features import FeatureRouter, V11_SLASH_COMMANDS, expand_prompt_mentions
+from bridge.features import (
+    APP_VERSION,
+    FeatureRouter,
+    MIN_EXTENSION_VERSION,
+    V11_SLASH_COMMANDS,
+    expand_prompt_mentions,
+    is_extension_outdated,
+    read_cached_update_status,
+    start_background_update_check,
+)
 
 CONFIG_PATH = PROJECT_ROOT / "config.json"
 SECRETS_PATH = PROJECT_ROOT / "secrets.json"
@@ -65,7 +74,7 @@ HISTORY_PATH = PROJECT_ROOT / "logs" / ".cli_history"
 if os.name == "nt":
     os.system("")
 
-CLI_VERSION = "1.2.0"
+CLI_VERSION = APP_VERSION
 
 SLASH_COMMANDS: list[Tuple[str, str]] = [
     *V11_SLASH_COMMANDS,
@@ -217,6 +226,19 @@ def print_banner(console: Console, base_url: str, st: Optional[Dict[str, Any]]) 
         row.append("  ")
         row.append_text(meta)
         console.print(row)
+
+    cfg = (st or {}).get("config") if isinstance((st or {}).get("config"), dict) else None
+    cached_upd = read_cached_update_status(PROJECT_ROOT, current_version=CLI_VERSION, config=cfg)
+    if cached_upd and cached_upd.has_update and cached_upd.latest_version:
+        console.print(
+            f"  [bold #22c55e]✦ 发现新版本 v{cached_upd.latest_version}[/] "
+            f"[#94a3b8]（当前 v{CLI_VERSION}）· 输入 [/][bold #60a5fa]/update[/][#94a3b8] 安全升级[/]"
+        )
+    if (st or {}).get("extension_connected") and is_extension_outdated(ext.get("version"), MIN_EXTENSION_VERSION):
+        console.print(
+            f"  [bold #eab308]⚠ 浏览器扩展版本 ({ext.get('version')}) 低于要求 (v{MIN_EXTENSION_VERSION})[/]"
+            "[#94a3b8]，请打开 edge://extensions（或 chrome://extensions）点击刷新扩展。[/]"
+        )
     console.print()
 
 
@@ -1204,6 +1226,19 @@ def launch_companion_ui(console: Console, base_url: Optional[str] = None) -> Non
             console.print(f"[bold #ef4444]唤起伴生小窗失败:[/] {exc}")
         return
 
+    if os.name != "nt":
+        try:
+            subprocess.Popen(
+                ["xdg-open", resolved_url],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            console.print(f"[#22c55e]已唤起伴生小窗 ({resolved_url})[/]")
+        except Exception as exc:
+            console.print(f"[bold #ef4444]唤起伴生小窗失败:[/] {exc}\n[#94a3b8]手动打开 {resolved_url}[/]")
+        return
+
     script = PROJECT_ROOT / "scripts" / "Open-Companion.ps1"
     if not script.exists():
         console.print("[bold #ef4444]找不到 Open-Companion.ps1[/]")
@@ -1257,6 +1292,8 @@ def run_tui(client: httpx.Client, base_url: str, token: str) -> int:
     turn_history: list[Dict[str, Any]] = []
     trace_mode = "collapsed"  # collapsed (agy rolling) | expanded | hidden
     print_banner(console, base_url, state_cache["data"])
+    _cfg = (state_cache["data"] or {}).get("config") if isinstance(state_cache["data"], dict) else None
+    start_background_update_check(PROJECT_ROOT, current_version=CLI_VERSION, config=_cfg)
 
     pt_style = PTStyle.from_dict(
         {

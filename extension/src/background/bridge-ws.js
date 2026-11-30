@@ -15,7 +15,13 @@
   const HEARTBEAT_MS = 20000;
   const MIN_BACKOFF_MS = 1000;
   const MAX_BACKOFF_MS = 10000;
-  const EXT_VERSION = '1.3.3-bridge';
+  const MANIFEST_VERSION = (
+    typeof chrome !== 'undefined' &&
+    chrome.runtime &&
+    typeof chrome.runtime.getManifest === 'function' &&
+    chrome.runtime.getManifest().version
+  ) || '1.3.7';
+  const EXT_VERSION = MANIFEST_VERSION + '-bridge';
 
   let ws = null;
   let wsConnected = false;

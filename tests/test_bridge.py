@@ -92,7 +92,7 @@ def test_user_image_directives_do_not_scan_attached_source(tmp_path: Path) -> No
     assert parsed.image_errors == []
     assert [image["filename"] for image in parsed.images] == ["shot.png"]
     assert parsed.text.startswith("`cli.py` 看一下这个\n")
-    assert source in parsed.text
+    assert source in parsed.text.replace("\r\n", "\n")
 
 
 def test_unknown_home_user_in_attachment_paths(
