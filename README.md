@@ -23,12 +23,17 @@
 > **One-Sentence AI Agent Deployment (Policy-Friendly)** — Paste this into Claude Code, Codex, Cursor, or Antigravity to clone, install dependencies, create your Desktop shortcut, and verify `pytest`:
 
 ```text
-Clone the open-source repo https://github.com/Krittof/gemini-web-bridge-cli.git into a local folder of my choice, inspect Install.ps1 and requirements.txt first, then run .\Install.ps1 -CreateDesktopShortcut to set up the local venv and Desktop shortcut, and verify pytest passes. When done, just print the 3-step guide for what I should do after double-clicking the Gemini-Web-CLI Desktop shortcut (do not launch a browser, sign into Google, or touch browser extensions — I will do that manually).
+Clone the open-source repo https://github.com/Krittof/gemini-web-bridge-cli.git into a local folder of my choice, inspect the installer script (Install.ps1 on Windows, or install.sh on macOS) and requirements.txt first, then run .\Install.ps1 -CreateDesktopShortcut (Windows) or ./install.sh --create-desktop-shortcut (macOS) to set up the local venv and Desktop shortcut, and verify pytest passes. When done, just print the 3-step guide for what I should do after launching the Gemini-Web-CLI Desktop shortcut (do not launch a browser, sign into Google, or touch browser extensions — I will do that manually).
 ```
 
-**Or install directly in PowerShell (no AI agent needed):**
+**Or install directly in Terminal / PowerShell (no AI agent needed):**
+- **Windows (PowerShell)**:
 ```powershell
 git clone https://github.com/Krittof/gemini-web-bridge-cli.git; cd gemini-web-bridge-cli; powershell -NoProfile -ExecutionPolicy Bypass -File .\Install.ps1 -CreateDesktopShortcut
+```
+- **macOS (Terminal)**:
+```bash
+git clone https://github.com/Krittof/gemini-web-bridge-cli.git && cd gemini-web-bridge-cli && ./install.sh --create-desktop-shortcut
 ```
 Then simply **double-click `Gemini-Web-CLI`** on your Desktop to launch.
 
@@ -37,10 +42,10 @@ Then simply **double-click `Gemini-Web-CLI`** on your Desktop to launch.
 ## One-Click Upgrade for Existing Users (Preserves Login & Config)
 
 > [!NOTE]
-> **One-Sentence AI Agent Upgrade** — Safely stops old processes, pulls latest `main`, syncs dependencies, and verifies `pytest` without touching `profiles/`, `config.json`, or `secrets.json`:
+> **One-Sentence AI Agent Upgrade (Windows & macOS)** — Safely stops old processes, pulls latest `main`, syncs dependencies, and verifies `pytest` without touching `profiles/`, `config.json`, or `secrets.json`:
 
 ```text
-Upgrade my existing local gemini-web-bridge-cli folder to the latest version without touching profiles/, config.json, or secrets.json: run .\scripts\Stop-All.ps1 first, then git pull origin main, sync dependencies via .\venv\Scripts\pip.exe install -r requirements.txt, and verify .\venv\Scripts\pytest.exe -q passes. Remind me afterward to click Reload on the extension card in edge://extensions if extension files changed (do not open a browser or sign into Google).
+Upgrade my existing local gemini-web-bridge-cli folder to the latest version without touching profiles/, config.json, or secrets.json: on Windows run .\Update.ps1 (or .\scripts\Stop-All.ps1 then git pull --ff-only origin main and .\venv\Scripts\pip.exe install -r requirements.txt); on macOS run ./scripts/mac/update.sh (or ./scripts/mac/stop-all.sh then git pull --ff-only origin main and ./venv/bin/pip install -r requirements.txt). Then verify pytest passes and remind me to run /reload inside the CLI if extension files changed (do not open a browser or sign into Google).
 ```
 
 **Or upgrade directly in Terminal / PowerShell (inside the project folder):**

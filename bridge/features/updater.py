@@ -27,6 +27,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+try:
+    import httpx
+except Exception:  # pragma: no cover - optional fallback if httpx not installed
+    httpx = None  # type: ignore[assignment]
+
 APP_VERSION = "1.3.0"
 MIN_EXTENSION_VERSION = "1.3.7"
 
@@ -178,13 +183,16 @@ def clear_update_cache(project_root: Path) -> None:
 
 
 def _default_fetch_latest_release(url: str, timeout_s: float) -> Dict[str, Any]:
-    req = urllib.request.Request(
-        url,
-        headers={
-            "Accept": "application/vnd.github+json",
-            "User-Agent": f"gemini-web-bridge-cli/{APP_VERSION}",
-        },
-    )
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": f"gemini-web-bridge-cli/{APP_VERSION}",
+    }
+    # Prefer httpx (bundles certifi CA roots, avoiding SSL issues on Python.org macOS installs)
+    if httpx is not None:
+        resp = httpx.get(url, headers=headers, timeout=timeout_s, follow_redirects=True)
+        resp.raise_for_status()
+        return resp.json()
+    req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=timeout_s) as resp:
         return json.loads(resp.read().decode("utf-8", errors="replace"))
 

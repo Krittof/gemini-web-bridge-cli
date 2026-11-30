@@ -23,12 +23,17 @@
 > **AI Agent 一句话部署（推荐，兼容严格安全策略）** — 直接复制下面整段发给 Claude Code / Codex / Cursor / Antigravity 等任意编程 Agent，自动完成克隆、装依赖、建桌面快捷方式并跑通测试：
 
 ```text
-请把开源项目 https://github.com/Krittof/gemini-web-bridge-cli.git 克隆到我指定的本地目录，先查看 Install.ps1 和 requirements.txt 确认安全后，运行 .\Install.ps1 -CreateDesktopShortcut 创建本地虚拟环境与桌面快捷方式，再运行 pytest 确认测试通过；完成后只需把首次双击桌面 Gemini-Web-CLI 快捷方式后的 3 步操作说明发给我即可（无需你启动浏览器、登录 Google 账号或操作浏览器扩展，那些由我自己手动完成）。
+请把开源项目 https://github.com/Krittof/gemini-web-bridge-cli.git 克隆到我指定的本地目录，先查看对应系统的安装脚本（Windows 看 Install.ps1，macOS 看 install.sh）和 requirements.txt 确认安全后，按我的操作系统运行 .\Install.ps1 -CreateDesktopShortcut（Windows）或 ./install.sh --create-desktop-shortcut（macOS）创建本地虚拟环境与桌面快捷方式，再运行 pytest 确认测试通过；完成后只需把首次启动桌面 Gemini-Web-CLI 快捷方式后的 3 步操作说明发给我即可（无需你启动浏览器、登录 Google 账号或操作浏览器扩展，那些由我自己手动完成）。
 ```
 
-**不想用 AI Agent？PowerShell 一行直接安装：**
+**不想用 AI Agent？终端一行直接安装：**
+- **Windows（PowerShell）**：
 ```powershell
 git clone https://github.com/Krittof/gemini-web-bridge-cli.git; cd gemini-web-bridge-cli; powershell -NoProfile -ExecutionPolicy Bypass -File .\Install.ps1 -CreateDesktopShortcut
+```
+- **macOS（终端）**：
+```bash
+git clone https://github.com/Krittof/gemini-web-bridge-cli.git && cd gemini-web-bridge-cli && ./install.sh --create-desktop-shortcut
 ```
 安装完成后，直接**双击桌面生成的 `Gemini-Web-CLI`** 图标即可使用。
 
@@ -37,10 +42,10 @@ git clone https://github.com/Krittof/gemini-web-bridge-cli.git; cd gemini-web-br
 ## 老用户一键更新（独立指令框，100% 保留登录态）
 
 > [!NOTE]
-> **AI Agent 一句话更新** — 自动停止旧进程、拉取最新代码、同步依赖并跑通测试，绝不改动你的 `profiles/`、`config.json` 与 `secrets.json`：
+> **AI Agent 一句话更新（Windows & macOS 通用）** — 自动停止旧进程、拉取最新代码、同步依赖并跑通测试，绝不改动你的 `profiles/`、`config.json` 与 `secrets.json`：
 
 ```text
-请在我的本地 gemini-web-bridge-cli 目录中帮我升级到最新版（不要删除或改动 profiles/、config.json、secrets.json）：先运行 .\scripts\Stop-All.ps1 停止旧进程，再执行 git pull origin main 拉取最新代码，用 .\venv\Scripts\pip.exe install -r requirements.txt 同步依赖并运行 .\venv\Scripts\pytest.exe -q 验证全部通过；完成后提醒我如果扩展有更新请在 edge://extensions 点一下刷新图标（无需你操作浏览器或重新登录）。
+请在我的本地 gemini-web-bridge-cli 目录中帮我升级到最新版（不要删除或改动 profiles/、config.json、secrets.json）：Windows 请运行 .\Update.ps1（老版本先跑 .\scripts\Stop-All.ps1 再 git pull --ff-only origin main 和 .\venv\Scripts\pip.exe install -r requirements.txt）；macOS 请运行 ./scripts/mac/update.sh（老版本先跑 ./scripts/mac/stop-all.sh 再 git pull --ff-only origin main 和 ./venv/bin/pip install -r requirements.txt）。完成后运行 pytest 验证全部通过，并提醒我若扩展有更新只需在 CLI 内输入 /reload 一键热重载即可（无需你操作浏览器或重新登录）。
 ```
 
 **直接终端一键更新（在项目目录内运行）：**
