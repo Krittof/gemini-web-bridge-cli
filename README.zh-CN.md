@@ -179,13 +179,45 @@ flowchart LR
 
 如果你想让 Gemini 网页端直接操作**你当前这一台本地电脑**的文件和终端，而**不需要买 VPS、不需要多节点组网**：
 
+> **可选：AI Agent 一句话一键配置单机 LSM（独立方案，不改动本项目主体）**
+> ```text
+> 请在独立目录 D:\LSM-Standalone 下帮我配置个人单机 local-shell-mcp（不要修改 gemini-web-bridge-cli 主体代码）：
+> 1) 创建独立 Python 虚拟环境并安装 local-shell-mcp；
+> 2) 生成一个随机 32 字节 Bearer Token，把工作目录严格限定在我指定的单个开发目录（禁止设为 C:\ 或用户主目录），编写仅监听 127.0.0.1 的启动脚本和一键停止脚本；
+> 3) 检查本机是否有 cloudflared（没有则指导我用 winget 安装），给我单通道 Cloudflare Tunnel 启动命令；
+> 4) 启动后把需要填写到 Gemini 网页端 Connector 设置页的 3 项参数（Connector 名称、HTTPS 隧道地址、Bearer Token）直接打印给我即可（无需你操作浏览器或登录 Google，我自己粘贴保存一次即可）。
+> ```
+
+手动步骤概览：
 1. **本机安装 LSM**：在独立 Python 虚拟环境中安装 `local-shell-mcp`（`pip install local-shell-mcp`）。
 2. **本机安全启动**：将 `LOCAL_SHELL_MCP_WORKSPACE_ROOT` 严格限定在你允许操作的工作目录（切勿设为 `C:\` 或用户主目录），开启 Bearer Token 鉴权，仅监听 `127.0.0.1:<端口>`。
 3. **单通道 HTTPS 穿透（无需组网）**：用个人免费隧道把这一个本地端口映射为 HTTPS 地址供 Gemini 网页端访问，例如 **Cloudflare Tunnel**（`cloudflared tunnel --url http://127.0.0.1:<端口>`）或 **Tailscale Funnel** —— **无需 VPS、无需 WireGuard 组网、无需路由器端口转发**。
 4. **在 Gemini 网页端添加 Connector**：把隧道 HTTPS 地址和 Bearer Token 填入 Gemini 网页端的扩展/Connector 设置（例如命名为 `Local Shell Mcp`）。
 5. **开启免手工确认**：在 CLI 输 `/ui` 填入对应的 `App 名称`，模式选 **`仅首轮`**（每个会话只在第一句声明一次 `@工具名`，后续自动延续），扩展内置的 `Always Allow` 会自动帮你点击工具授权卡片，实现全自动编程体验。
 
-> **安全提醒**：连接云端模型前，务必收紧本地 MCP 的工作目录白名单并开启防误删策略。
+> **安全提醒**：连接云端模型前，务必收紧本地 MCP 的工作目录白名单并开启防误删策略；不用时随手关闭临时隧道。
+
+---
+
+## 接入第三方客户端与外部 Agent（本机回环适配器）
+
+除内置 TUI CLI 外，本桥接还提供**纯本机回环（`127.0.0.1`）OpenAI Chat 兼容适配层**（底层依然 100% 走你本机已登录的官方浏览器，**不抓 Cookie、非逆向 RPC、严禁暴露到公网**）：
+
+| 参数 | 填写值 |
+| --- | --- |
+| **Base URL** | `http://127.0.0.1:18765/v1` |
+| **API Key** | 项目根目录 `secrets.json` 中的 `bridge_token`（支持 `Authorization: Bearer` 与 `x-goog-api-key`） |
+| **Model** | `gemini-web`（或 `gemini-2.5-pro` 等任意别名） |
+| **已支持能力** | `POST /v1/chat/completions`（流式 SSE + `[DONE]`、非流式、`reasoning_content` 思考流、多轮 `messages`、`system` 指令、Base64 `image_url` 图片）与 `GET /v1/models` |
+
+- **开箱直连的常用工具**：
+  - **Cline / Roo Code**（VS Code 插件，走 XML 文本工具协议可直接读改代码）、**Aider**（`aider --openai-api-base http://127.0.0.1:18765/v1 --openai-api-key <token> --model openai/gemini-web`）、**Cherry Studio**、**Open WebUI**、**Continue**、**T3 Code** 及任意 OpenAI SDK。
+  - *注：Cursor 的自定义 Base URL 经由 Cursor 云端中转，默认无法访问本机 `127.0.0.1`。*
+- **外部 Agent / 脚本通过管道子进程调用 CLI（`-p` + `--json`）**：
+  ```powershell
+  # 直接管道传日志或代码片段，输出结构化 JSON（含 answer 与 thoughts）
+  Get-Content .\error.log | .\venv\Scripts\python.exe bridge\cli.py -p "定位报错根因并给出修复补丁" --json
+  ```
 
 ---
 
@@ -206,7 +238,7 @@ flowchart LR
 
 - **关于原生 Tool Call 支持**：
   - **Gemini 网页端侧**：支持原生工具调用——在网页端挂载任意 MCP Connector（如 `local-shell-mcp`、GitHub MCP）后，模型会触发原生工具调用卡片并由扩展自动放行。
-  - **桥接 HTTP API 侧**：`/v1beta/models/...:streamGenerateContent` 当前仅输出文本与思考流，**暂不支持**把第三方客户端（如 Cline / Roo Code）发来的 `tools` schema 转换为标准 `functionCall` / `tool_calls` JSON 协议往返。
+  - **桥接 HTTP API 侧**：`/v1beta/models/...:streamGenerateContent` 与 `/v1/chat/completions` 当前仅转发文本、图片与思考流，**暂不支持**协议级 JSON `functionCall` / `tool_calls` 往返（因此 Cline / Roo Code / Aider 这类走 XML/文本 Diff 的工具可直接改代码，而强依赖 JSON `tool_use` 的客户端仅限纯对话）。
 
 ---
 

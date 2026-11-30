@@ -179,11 +179,43 @@ This bridge is **not locked** to `local-shell-mcp` — it works with **any** MCP
 
 If you want Gemini Web to read/edit files and run commands on **your own PC only** (without setting up a VPS or multi-node mesh):
 
+> **Optional: One-Sentence AI Agent Setup for Single-Machine LSM (Standalone — Does Not Modify Core Bridge)**
+> ```text
+> Set up a standalone personal local-shell-mcp installation in D:\LSM-Standalone (do not modify the gemini-web-bridge-cli repository):
+> 1) Create an isolated Python virtualenv and install local-shell-mcp;
+> 2) Generate a random 32-byte Bearer Token, restrict LOCAL_SHELL_MCP_WORKSPACE_ROOT strictly to a single dev folder I specify (never C:\ or my user home), and create start/stop scripts bound only to 127.0.0.1;
+> 3) Check if cloudflared is installed (or show me the winget install command) and give me a single-port Cloudflare Tunnel start command;
+> 4) Print the 3 values I need to paste once into Gemini Web's Connector settings (Connector Name, HTTPS Tunnel URL, Bearer Token) — do not launch a browser or sign into Google.
+> ```
+
+Manual steps overview:
 1. **Install `local-shell-mcp`** in a dedicated local Python virtualenv (`pip install local-shell-mcp`).
 2. **Scope & lock it down locally**: set `LOCAL_SHELL_MCP_WORKSPACE_ROOT` to a dedicated working folder (never `C:\` or your entire user home) and enable bearer token authentication.
 3. **Expose only that single local port over HTTPS** using a personal tunnel such as **Cloudflare Tunnel** (`cloudflared tunnel --url http://127.0.0.1:<port>`) or **Tailscale Funnel** — **zero VPS servers, zero WireGuard mesh, zero router port-forwarding**.
 4. **Register the Connector in Gemini Web**: add the tunnel HTTPS URL + bearer token in Gemini Web's Connectors settings (e.g., named `Local Shell Mcp`).
 5. **Enable hands-free execution**: open `/ui`, set `App Name` to your Connector name, pick **`First Turn`** (declares `@Connector` once per conversation; Gemini remembers it automatically for follow-ups), and let the built-in `Always Allow` module auto-confirm tool cards.
+
+---
+
+## Connecting Third-Party Clients & External Agents (Local Loopback Adapter)
+
+Beyond the built-in TUI CLI, the bridge also exposes a **local-only (`127.0.0.1`) OpenAI Chat Completions adapter** (`bridge/protocols/openai_chat.py`) — still executing 100% through your own signed-in browser with **zero cookie scraping, zero private RPC reverse-engineering, and no public exposure**:
+
+| Setting | Value |
+| --- | --- |
+| **Base URL** | `http://127.0.0.1:18765/v1` |
+| **API Key** | `bridge_token` from your local `secrets.json` (accepts `Authorization: Bearer` and `x-goog-api-key`) |
+| **Model** | `gemini-web` (or aliases like `gemini-2.5-pro`) |
+| **Endpoints** | `POST /v1/chat/completions` (`stream: true/false`, SSE `[DONE]`, `reasoning_content`, multi-turn `messages`, `system`, Base64 `image_url`) & `GET /v1/models` |
+
+- **Ready-to-use local clients**:
+  - **Cline / Roo Code** (VS Code extensions — XML text tool protocol works directly for reading/editing files), **Aider** (`aider --openai-api-base http://127.0.0.1:18765/v1 --openai-api-key <token> --model openai/gemini-web`), **Cherry Studio**, **Open WebUI**, **Continue**, **T3 Code**, and standard OpenAI SDKs.
+  - *Note: Cursor routes custom OpenAI Base URL requests through Cursor's cloud servers, so it cannot reach local `127.0.0.1` directly.*
+- **Subprocess / Pipe invocation from external harnesses (`-p` + `--json`)**:
+  ```powershell
+  # Pipe logs or code snippets directly into CLI and parse structured JSON (answer + thoughts)
+  Get-Content .\error.log | .\venv\Scripts\python.exe bridge\cli.py -p "Identify root cause and suggest a minimal fix" --json
+  ```
 
 ---
 
@@ -204,7 +236,7 @@ Each Google account uses an isolated profile folder (`profiles/<id>/`) with inde
 
 - **Native Tool Call Support**:
   - **Gemini Web side (Supported)**: Any MCP Connector registered in Gemini Web (e.g., `local-shell-mcp`, GitHub MCP) runs native tool-call cards with automatic approval via the bundled extension.
-  - **Bridge HTTP API side (Not yet supported)**: `/v1beta/models/...:streamGenerateContent` streams text and thoughts only; it does **not** currently translate external client `tools` schemas (e.g., Cline / Roo Code) into API-level `functionCall` / `tool_calls` JSON round-trips.
+  - **Bridge HTTP API side (Not yet supported)**: `/v1beta/models/...:streamGenerateContent` and `/v1/chat/completions` forward text, images, and thoughts only; they do **not** currently translate external JSON `tools` schemas into `functionCall` / `tool_calls` JSON round-trips (text/XML-based tools like Cline, Roo Code, and Aider work directly for file edits, while JSON-only tool clients are limited to chat).
 
 ---
 

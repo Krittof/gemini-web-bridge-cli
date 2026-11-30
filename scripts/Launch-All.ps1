@@ -54,8 +54,9 @@ $activeProfile = if ($cfg.profiles -and $cfg.profiles.active) { [string]$cfg.pro
 $profileDir = Join-Path (Join-Path $Root "profiles") $activeProfile
 $engineRunning = $false
 try {
+    $profileDirRe = [regex]::Escape($profileDir) + '(?=["\s]|$)'
     $procs = Get-CimInstance Win32_Process -Filter "Name='msedge.exe' OR Name='chrome.exe'" -ErrorAction SilentlyContinue | Where-Object {
-        $_.CommandLine -and $_.CommandLine.IndexOf($profileDir, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -and $_.CommandLine -notlike "*--type=*"
+        $_.CommandLine -and ($_.CommandLine -imatch $profileDirRe) -and $_.CommandLine -notlike "*--type=*"
     }
     if ($procs) { $engineRunning = $true }
 } catch {}

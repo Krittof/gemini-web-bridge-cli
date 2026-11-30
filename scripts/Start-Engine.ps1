@@ -157,8 +157,9 @@ if (-not (Test-Path $profileDir)) {
 $extDir = Join-Path $Root "extension"
 
 # Avoid opening duplicate Gemini tabs if this profile's browser is already running
+$profileDirRe = [regex]::Escape($profileDir) + '(?=["\s]|$)'
 $alreadyRunning = Get-CimInstance Win32_Process -Filter "Name='msedge.exe' OR Name='chrome.exe'" -ErrorAction SilentlyContinue | Where-Object {
-    $_.CommandLine -and $_.CommandLine.IndexOf($profileDir, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -and $_.CommandLine -notlike "*--type=*"
+    $_.CommandLine -and ($_.CommandLine -imatch $profileDirRe) -and $_.CommandLine -notlike "*--type=*"
 }
 if ($alreadyRunning) {
     Write-Info "[Engine] Browser profile '$Profile' is already running (skipping duplicate launch)." "Green"

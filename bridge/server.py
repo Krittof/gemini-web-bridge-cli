@@ -31,6 +31,14 @@ from bridge.gemini_sse import (
     parse_slash_directive,
 )
 from bridge.media_store import MediaStore
+from bridge.protocols.openai_chat import (
+    build_openai_chat_completion,
+    build_openai_models_response,
+    build_openai_stream_chunk,
+    format_openai_sse_done,
+    format_openai_sse_frame,
+    openai_chat_to_gemini_body,
+)
 
 PROJECT_ROOT = Path(os.environ.get("GEMINI_BRIDGE_ROOT", Path(__file__).resolve().parent.parent)).resolve()
 CONFIG_PATH = PROJECT_ROOT / "config.json"
@@ -1176,10 +1184,118 @@ def _should_apply_prefix(override: Optional[bool]) -> bool:
 
 
 @app.get("/v1beta/models")
-@app.get("/v1/models")
-async def list_gemini_models(request: Request) -> JSONResponse:
+async def list_gemini_models_v1beta(request: Request) -> JSONResponse:
     verify_api_auth(request)
     return JSONResponse({"models": DEFAULT_MODELS})
+
+
+@app.get("/v1/models")
+async def list_models_v1(request: Request) -> JSONResponse:
+    verify_api_auth(request)
+    # Return standard OpenAI format for Bearer-auth clients (Cline, Aider, Cherry Studio, etc.);
+    # keep Gemini format when explicitly called with x-goog-api-key.
+    if request.headers.get("x-goog-api-key") and not request.headers.get("authorization"):
+        return JSONResponse({"models": DEFAULT_MODELS})
+    return JSONResponse(build_openai_models_response())
+
+
+@app.post("/v1/chat/completions")
+async def openai_chat_completions(request: Request):
+    verify_api_auth(request)
+    body = await request.json()
+    model_name = str(body.get("model") or "gemini-web").strip() or "gemini-web"
+    stream = bool(body.get("stream", False))
+    stream_opts = body.get("stream_options") or {}
+    include_usage = bool(isinstance(stream_opts, dict) and stream_opts.get("include_usage"))
+
+    gemini_body = openai_chat_to_gemini_body(body)
+    completion_id = f"chatcmpl-{uuid.uuid4().hex[:24]}"
+    created = int(time.time())
+
+    if stream:
+        async def openai_sse_gen() -> AsyncGenerator[str, None]:
+            sent_role = False
+            last_usage: Optional[Dict[str, int]] = None
+            async for chunk in stream_turn_chunks(gemini_body, model_name):
+                if chunk.get("usageMetadata"):
+                    last_usage = chunk["usageMetadata"]
+                cands = chunk.get("candidates") or []
+                if not cands:
+                    continue
+                parts = (cands[0].get("content") or {}).get("parts") or []
+                for p in parts:
+                    if not isinstance(p, dict):
+                        continue
+                    txt = p.get("text") or ""
+                    if not txt:
+                        continue
+                    role_val = "assistant" if not sent_role else None
+                    sent_role = True
+                    if p.get("thought"):
+                        frame = build_openai_stream_chunk(
+                            completion_id,
+                            model_name,
+                            created,
+                            reasoning_content=txt,
+                            role=role_val,
+                        )
+                    else:
+                        frame = build_openai_stream_chunk(
+                            completion_id,
+                            model_name,
+                            created,
+                            content=txt,
+                            role=role_val,
+                        )
+                    yield format_openai_sse_frame(frame)
+
+            yield format_openai_sse_frame(
+                build_openai_stream_chunk(
+                    completion_id,
+                    model_name,
+                    created,
+                    finish_reason="stop",
+                    usage_metadata=last_usage if include_usage else None,
+                )
+            )
+            yield format_openai_sse_done()
+
+        return StreamingResponse(
+            openai_sse_gen(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    answer_parts: List[str] = []
+    thought_parts: List[str] = []
+    last_usage: Optional[Dict[str, int]] = None
+    async for chunk in stream_turn_chunks(gemini_body, model_name):
+        if chunk.get("usageMetadata"):
+            last_usage = chunk["usageMetadata"]
+        cands = chunk.get("candidates") or []
+        if not cands:
+            continue
+        parts = (cands[0].get("content") or {}).get("parts") or []
+        for p in parts:
+            if not isinstance(p, dict):
+                continue
+            txt = p.get("text") or ""
+            if not txt:
+                continue
+            if p.get("thought"):
+                thought_parts.append(txt)
+            else:
+                answer_parts.append(txt)
+
+    return JSONResponse(
+        build_openai_chat_completion(
+            model=model_name,
+            content="".join(answer_parts),
+            reasoning_content="".join(thought_parts),
+            usage_metadata=last_usage,
+            completion_id=completion_id,
+        )
+    )
 
 
 @app.get("/v1beta/models/{model_name}")
@@ -1585,7 +1701,9 @@ async def api_switch_profile(request: Request) -> JSONResponse:
                     "-SkipConfigWrite",
                 ],
                 cwd=str(PROJECT_ROOT),
-                creationflags=getattr(subprocess, "DETACHED_PROCESS", 0),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             launched = True
         except Exception as exc:
@@ -1710,9 +1828,18 @@ public class WinVis {{
                 if (!string.Equals(cls.ToString(), "Chrome_WidgetWin_1", StringComparison.Ordinal)) {{
                     return true;
                 }}
+                // Require standard top-level frame style (WS_CAPTION) to exclude borderless IME/helper overlays
+                const int GWL_STYLE = -16;
+                const long WS_CAPTION = 0x00C00000L;
+                if ((GetWindowLongPtr64(hWnd, GWL_STYLE).ToInt64() & WS_CAPTION) != WS_CAPTION) {{
+                    return true;
+                }}
                 var title = new StringBuilder(256);
                 GetWindowText(hWnd, title, title.Capacity);
-                if (title.ToString().IndexOf("UIProxy", StringComparison.OrdinalIgnoreCase) >= 0) {{
+                var titleStr = title.ToString();
+                if (titleStr.IndexOf("UIProxy", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    titleStr.IndexOf("Default IME", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    titleStr.IndexOf("MSCTFIME", StringComparison.OrdinalIgnoreCase) >= 0) {{
                     return true;
                 }}
                 res.Add(hWnd);
@@ -1724,9 +1851,10 @@ public class WinVis {{
 }}
 "@
 $target = '{profile_dir.replace("'", "''")}'
+$targetRe = [regex]::Escape($target) + '(?=["\\s]|$)'
 $pids = New-Object 'System.Collections.Generic.HashSet[uint32]'
 Get-CimInstance Win32_Process -Filter "Name='msedge.exe' OR Name='chrome.exe'" | Where-Object {{
-    $_.CommandLine -and $_.CommandLine.IndexOf($target, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -and $_.CommandLine -notlike '*--type=*'
+    $_.CommandLine -and ($_.CommandLine -imatch $targetRe) -and $_.CommandLine -notlike '*--type=*'
 }} | ForEach-Object {{ [void]$pids.Add([uint32]$_.ProcessId) }}
 $wins = [WinVis]::FindForPids($pids)
 $act = '{action}'
@@ -1736,7 +1864,9 @@ if ($act -eq 'toggle') {{
     foreach ($h in $wins) {{
         $r = New-Object WinVis+RECT
         [void][WinVis]::GetWindowRect($h, [ref]$r)
-        if (($r.Left -ge -1000) -and [WinVis]::IsWindowVisible($h)) {{
+        # Only treat as off-screen when BOTH X and Y are pushed far negative (safe with left-side secondary monitors)
+        $isOffScreen = ($r.Left -lt -2000) -and ($r.Top -lt -2000)
+        if ((-not $isOffScreen) -and [WinVis]::IsWindowVisible($h)) {{
             $anyOnScreen = $true
             break
         }}

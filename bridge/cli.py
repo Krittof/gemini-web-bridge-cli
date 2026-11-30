@@ -62,7 +62,7 @@ HISTORY_PATH = PROJECT_ROOT / "logs" / ".cli_history"
 if os.name == "nt":
     os.system("")
 
-CLI_VERSION = "1.1.0"
+CLI_VERSION = "1.2.0"
 
 SLASH_COMMANDS: list[Tuple[str, str]] = [
     *V11_SLASH_COMMANDS,
@@ -298,16 +298,29 @@ def build_bottom_toolbar(state_cache: Dict[str, Any], client: httpx.Client, base
     return HTML(" " + sep.join(chunks) + "  <style fg='#64748b'>(/help)</style> ")
 
 
-def stream_plain(client: httpx.Client, base_url: str, token: str, prompt: str) -> int:
-    """Plain stdout streaming for non-interactive -p mode."""
+def stream_plain(
+    client: httpx.Client,
+    base_url: str,
+    token: str,
+    prompt: str,
+    *,
+    json_output: bool = False,
+) -> int:
+    """Plain stdout streaming (or structured --json) for non-interactive -p mode."""
     expanded = expand_prompt_mentions(prompt, Path.cwd())
     url = f"{base_url}/v1beta/models/gemini-web:streamGenerateContent?alt=sse"
     headers = {"x-goog-api-key": token, "Content-Type": "application/json"}
     payload = {"contents": [{"role": "user", "parts": [{"text": expanded.prompt}]}]}
+    answer_chunks: list[str] = []
+    thought_chunks: list[str] = []
     try:
         with client.stream("POST", url, headers=headers, json=payload, timeout=None) as resp:
             if resp.status_code != 200:
-                print(f"HTTP {resp.status_code}: {resp.read().decode('utf-8', errors='replace')}", file=sys.stderr)
+                err_txt = resp.read().decode("utf-8", errors="replace")
+                if json_output:
+                    print(json.dumps({"ok": False, "status": resp.status_code, "error": err_txt}, ensure_ascii=False))
+                else:
+                    print(f"HTTP {resp.status_code}: {err_txt}", file=sys.stderr)
                 return 1
             for line in resp.iter_lines():
                 if not line or not line.startswith("data: "):
@@ -319,15 +332,36 @@ def stream_plain(client: httpx.Client, base_url: str, token: str, prompt: str) -
                 for cand in frame.get("candidates") or []:
                     for part in (cand.get("content") or {}).get("parts") or []:
                         txt = part.get("text")
-                        if txt:
-                            sys.stdout.write(txt)
-                            sys.stdout.flush()
-        print()
+                        if not txt:
+                            continue
+                        if part.get("thought"):
+                            thought_chunks.append(txt)
+                        else:
+                            answer_chunks.append(txt)
+                            if not json_output:
+                                sys.stdout.write(txt)
+                                sys.stdout.flush()
+        if json_output:
+            print(
+                json.dumps(
+                    {
+                        "ok": True,
+                        "answer": "".join(answer_chunks),
+                        "thoughts": "".join(thought_chunks),
+                    },
+                    ensure_ascii=False,
+                )
+            )
+        else:
+            print()
         return 0
     except KeyboardInterrupt:
         return 130
     except Exception as exc:
-        print(f"Bridge connection error: {exc}", file=sys.stderr)
+        if json_output:
+            print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+        else:
+            print(f"Bridge connection error: {exc}", file=sys.stderr)
         return 1
 
 
@@ -1259,9 +1293,35 @@ def run_tui(client: httpx.Client, base_url: str, token: str) -> int:
         _send_turn(user_in)
 
 
+def _resolve_non_interactive_prompt(prompt_arg: Optional[str], stdin_is_tty: bool, stdin_text: str) -> Optional[str]:
+    """Combine -p argument and piped stdin cleanly for script/harness invocation."""
+    piped = stdin_text.strip() if not stdin_is_tty else ""
+    if prompt_arg is None:
+        return piped if piped else None
+    if prompt_arg == "-":
+        return piped
+    if piped:
+        return f"{prompt_arg}\n\n---\n[Piped Stdin]\n{piped}"
+    return prompt_arg
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Standalone Open-Source TUI CLI for Gemini Web Local Bridge")
-    parser.add_argument("-p", "--print", dest="prompt", default=None, help="Run a single prompt non-interactively")
+    parser.add_argument(
+        "-p",
+        "--print",
+        dest="prompt",
+        nargs="?",
+        const="-",
+        default=None,
+        help="Run a single prompt non-interactively (supports piped stdin, e.g. echo hi | cli.py -p)",
+    )
+    parser.add_argument(
+        "--json",
+        dest="json_output",
+        action="store_true",
+        help="Emit structured JSON output in non-interactive -p mode",
+    )
     args = parser.parse_args()
 
     base_url, token = load_connection()
@@ -1269,9 +1329,13 @@ def main() -> int:
         print(f"Missing bridge_token in {SECRETS_PATH}. Start the bridge first.", file=sys.stderr)
         return 1
 
+    stdin_is_tty = sys.stdin.isatty()
+    stdin_text = "" if stdin_is_tty else sys.stdin.read()
+    non_interactive_prompt = _resolve_non_interactive_prompt(args.prompt, stdin_is_tty, stdin_text)
+
     with httpx.Client(trust_env=False) as client:
-        if args.prompt is not None:
-            return stream_plain(client, base_url, token, args.prompt)
+        if non_interactive_prompt is not None:
+            return stream_plain(client, base_url, token, non_interactive_prompt, json_output=args.json_output)
         return run_tui(client, base_url, token)
 
 
