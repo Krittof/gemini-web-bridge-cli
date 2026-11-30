@@ -42,6 +42,19 @@ git clone https://github.com/Krittof/gemini-web-bridge-cli.git; cd gemini-web-br
 ```
 Then simply **double-click `Gemini-Web-CLI`** on your Desktop to launch.
 
+### One-Click Upgrade for Existing Users (Preserves Login & Config)
+
+> **One-Sentence AI Agent Upgrade:**
+> ```text
+> Upgrade my existing local gemini-web-bridge-cli folder to the latest version without touching profiles/, config.json, or secrets.json: run .\scripts\Stop-All.ps1 first, then git pull origin main, sync dependencies via .\venv\Scripts\pip.exe install -r requirements.txt, and verify .\venv\Scripts\pytest.exe -q passes. Remind me afterward to click Reload on the extension card in edge://extensions if extension files changed (do not open a browser or sign into Google).
+> ```
+
+**Or upgrade directly in PowerShell (inside the project folder):**
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Stop-All.ps1; git pull origin main; .\venv\Scripts\pip.exe install -r requirements.txt; .\venv\Scripts\pytest.exe -q
+```
+*Note: Your Google session (`profiles/`), `config.json`, and `secrets.json` are gitignored and never overwritten. If extension scripts were updated, click the Reload icon on the extension card in `edge://extensions` once.*
+
 ---
 
 ## Interface Showcase

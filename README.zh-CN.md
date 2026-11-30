@@ -42,6 +42,19 @@ git clone https://github.com/Krittof/gemini-web-bridge-cli.git; cd gemini-web-br
 ```
 安装完成后，直接**双击桌面生成的 `Gemini-Web-CLI`** 图标即可使用。
 
+### 老用户一键更新到最新版（100% 保留登录态与个人配置）
+
+> **AI Agent 一句话更新：**
+> ```text
+> 请在我的本地 gemini-web-bridge-cli 目录中帮我升级到最新版（不要删除或改动 profiles/、config.json、secrets.json）：先运行 .\scripts\Stop-All.ps1 停止旧进程，再执行 git pull origin main 拉取最新代码，用 .\venv\Scripts\pip.exe install -r requirements.txt 同步依赖并运行 .\venv\Scripts\pytest.exe -q 验证全部通过；完成后提醒我如果扩展有更新请在 edge://extensions 点一下刷新图标（无需你操作浏览器或重新登录）。
+> ```
+
+**PowerShell 一行直接更新（在项目目录内运行）：**
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Stop-All.ps1; git pull origin main; .\venv\Scripts\pip.exe install -r requirements.txt; .\venv\Scripts\pytest.exe -q
+```
+*注：`profiles/`（Google 登录态）、`config.json` 与 `secrets.json` 均受 `.gitignore` 保护，更新不会丢失；如本版更新了扩展脚本，拉取后在 `edge://extensions` 点一下扩展卡片上的刷新图标即可。*
+
 ---
 
 ## 各界面展示
