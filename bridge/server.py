@@ -10,6 +10,7 @@ import os
 import re
 import secrets
 import subprocess
+import sys
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -596,11 +597,8 @@ async def execute_web_turn(
                         alt=img.get("alt") or "Generated Image",
                     )
                     saved_media_recs.append(rec)
-                    if auto_open and hasattr(os, "startfile"):
-                        try:
-                            os.startfile(rec["path"])  # type: ignore[attr-defined]
-                        except Exception:
-                            pass
+                    if auto_open:
+                        open_with_os(rec["path"])
                     await state.broadcast_companion({"type": "MEDIA_ADDED", "item": rec})
             elif ev_type == "TURN_ERROR":
                 code = ev.get("code") or "turn_error"
@@ -1647,19 +1645,109 @@ async def api_switch_chat_mode(request: Request) -> JSONResponse:
     return JSONResponse({"ok": bool(resp.get("ok")), "result": resp, "state": state.snapshot()})
 
 
+def open_with_os(path: str) -> bool:
+    """Open a file or URL with the platform default handler. Returns True on success."""
+    try:
+        if os.name == "nt":
+            if not hasattr(os, "startfile"):
+                return False
+            os.startfile(path)  # type: ignore[attr-defined]
+            return True
+        opener = "open" if sys.platform == "darwin" else "xdg-open"
+        subprocess.Popen(
+            [opener, path],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        return True
+    except Exception as exc:
+        logger.warning("open_with_os(%s) failed: %s", path, exc)
+        return False
+
+
+def _mac_browser_pid(profile_dir: str) -> Optional[int]:
+    """Return the browser (non-helper) PID whose command line uses this profile dir."""
+    try:
+        out = subprocess.run(
+            ["ps", "-Ao", "pid=,command="], capture_output=True, text=True, timeout=5
+        ).stdout
+    except Exception:
+        return None
+    needle = f"--user-data-dir={profile_dir}"
+    best: Optional[int] = None
+    for line in out.splitlines():
+        line = line.strip()
+        if needle not in line or "--type=" in line:
+            continue
+        pid_str = line.split(None, 1)[0]
+        try:
+            pid = int(pid_str)
+        except ValueError:
+            continue
+        if best is None or pid < best:
+            best = pid
+    return best
+
+
+def _mac_osascript(script: str) -> Tuple[bool, str]:
+    try:
+        proc = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=10)
+    except Exception as exc:  # pragma: no cover - platform specific
+        return False, str(exc)
+    if proc.returncode != 0:
+        return False, (proc.stderr or proc.stdout or "osascript failed").strip()
+    return True, proc.stdout.strip()
+
+
+def _mac_browser_visibility(profile_dir: str, action: str) -> Dict[str, Any]:
+    """Show/hide the dedicated Chrome instance on macOS via System Events (targets our PID)."""
+    pid = _mac_browser_pid(profile_dir)
+    if not pid:
+        return {"ok": False, "error": "Dedicated Gemini browser is not running."}
+
+    if action == "toggle":
+        ok, out = _mac_osascript(
+            f'tell application "System Events" to get visible of (first process whose unix id is {pid})'
+        )
+        if not ok:
+            return {"ok": False, "error": out}
+        action = "hide" if out.strip().lower() == "true" else "show"
+
+    if action == "hide":
+        ok, err = _mac_osascript(
+            f'tell application "System Events" to set visible of (first process whose unix id is {pid}) to false'
+        )
+        if not ok:
+            return {"ok": False, "error": err}
+        return {"ok": True, "hidden": True, "pid": pid}
+
+    ok, err = _mac_osascript(
+        f'tell application "System Events" to set visible of (first process whose unix id is {pid}) to true'
+    )
+    if not ok:
+        return {"ok": False, "error": err}
+    _mac_osascript(
+        f'tell application "System Events" to set frontmost of (first process whose unix id is {pid}) to true'
+    )
+    return {"ok": True, "hidden": False, "pid": pid}
+
+
 @app.post("/api/browser/visibility")
 async def api_browser_visibility(request: Request) -> JSONResponse:
-    """Hide or show the dedicated Gemini Engine browser window via Win32 ShowWindow."""
+    """Hide or show the dedicated Gemini Engine browser window."""
     body = await request.json() if request.headers.get("content-length") else {}
     action = str(body.get("action") or "toggle").lower()
     if action not in {"hide", "show", "toggle"}:
         raise HTTPException(status_code=400, detail="action must be hide, show, or toggle")
 
-    if os.name != "nt":
-        return JSONResponse({"ok": False, "error": "Window visibility control is Windows-only."})
-
     profile_id = state.active_profile_id()
     profile_dir = str((PROFILES_DIR / profile_id).resolve())
+
+    if os.name != "nt":
+        if sys.platform == "darwin":
+            return JSONResponse(await asyncio.to_thread(_mac_browser_visibility, profile_dir, action))
+        return JSONResponse({"ok": False, "error": "Window visibility control is Windows/macOS-only."})
 
     # Find top-level windows belonging to msedge/chrome processes launched with this profile dir
     ps_code = f"""
@@ -1917,10 +2005,9 @@ async def api_open_media(request: Request) -> JSONResponse:
     target = state.media_store.resolve_safe_path(filename)
     if not target:
         raise HTTPException(status_code=404, detail="Media file not found.")
-    if hasattr(os, "startfile"):
-        os.startfile(str(target))  # type: ignore[attr-defined]
+    if open_with_os(str(target)):
         return JSONResponse({"ok": True})
-    return JSONResponse({"ok": False, "error": "os.startfile not available"})
+    return JSONResponse({"ok": False, "error": "No platform opener available."})
 
 
 if __name__ == "__main__":

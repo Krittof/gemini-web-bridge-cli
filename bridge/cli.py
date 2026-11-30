@@ -647,6 +647,72 @@ def toggle_trace_inplace_exact(console: Console, last_turn: Dict[str, Any], turn
     sys.stdout.flush()
 
 
+def _posix_read_key() -> Optional[str]:
+    """Read one keypress from the controlling terminal (macOS/Linux) and normalize it.
+
+    Returns "LEFT"/"RIGHT"/"UP"/"DOWN", "CTRL_T", "ESC", "ENTER", a plain character,
+    or None when no tty/EOF is available.
+    """
+    try:
+        import select
+        import termios
+        import tty
+    except Exception:
+        return None
+    try:
+        fd = os.open("/dev/tty", os.O_RDWR)
+    except Exception:
+        return None
+    old = None
+    try:
+        old = termios.tcgetattr(fd)
+        tty.setcbreak(fd)
+        first = os.read(fd, 1)
+        if not first:
+            return None
+        ch = first.decode("utf-8", "ignore")
+        if ch == "\x1b":
+            seq = b""
+            while True:
+                ready, _, _ = select.select([fd], [], [], 0.03)
+                if not ready:
+                    break
+                nxt = os.read(fd, 1)
+                if not nxt:
+                    break
+                seq += nxt
+                if len(seq) >= 2:
+                    break
+            if not seq:
+                return "ESC"
+            if seq[:2] in (b"[D", b"OD"):
+                return "LEFT"
+            if seq[:2] in (b"[C", b"OC"):
+                return "RIGHT"
+            if seq[:2] in (b"[A", b"OA"):
+                return "UP"
+            if seq[:2] in (b"[B", b"OB"):
+                return "DOWN"
+            return "ESC"
+        if ch == "\x14":
+            return "CTRL_T"
+        if ch in ("\r", "\n"):
+            return "ENTER"
+        return ch
+    except Exception:
+        return None
+    finally:
+        if old is not None:
+            try:
+                termios.tcsetattr(fd, termios.TCSADRAIN, old)
+            except Exception:
+                pass
+        try:
+            os.close(fd)
+        except Exception:
+            pass
+
+
 def show_trace_overlay(turn_history: list[Dict[str, Any]], start_idx: Optional[int] = None) -> None:
     """Interactive multi-turn Thinking Trajectory viewer in VT100 Alt-Screen:
     zero banner overwrite, zero scrollback duplication, zero viewport jump.
@@ -698,7 +764,16 @@ def show_trace_overlay(turn_history: list[Dict[str, Any]], start_idx: Optional[i
                 if ch in ("\x14", "\x1b", "\r", "\n", "q", "Q", " "):
                     break
             else:
-                break
+                key = _posix_read_key()
+                if key in ("LEFT", "UP"):
+                    pos = (pos - 1) % len(valid)
+                    continue
+                if key in ("RIGHT", "DOWN"):
+                    pos = (pos + 1) % len(valid)
+                    continue
+                if key in ("CTRL_T", "ESC", "ENTER", "q", "Q", " ", None):
+                    break
+                continue
     except Exception:
         pass
     finally:
@@ -1002,6 +1077,14 @@ def shutdown_all_processes() -> None:
     if _SHUTDOWN_DONE:
         return
     _SHUTDOWN_DONE = True
+    if os.name != "nt":
+        pid_path = PROJECT_ROOT / "logs" / "bridge.pid"
+        try:
+            pid = int(pid_path.read_text().strip())
+            os.kill(pid, 15)
+        except Exception:
+            pass
+        return
     stop_script = PROJECT_ROOT / "scripts" / "Stop-All.ps1"
     if not stop_script.exists():
         return
@@ -1040,20 +1123,34 @@ def install_windows_close_hook() -> None:
 
 
 def launch_companion_ui(console: Console) -> None:
-    script = PROJECT_ROOT / "scripts" / "Open-Companion.ps1"
-    if not script.exists():
-        console.print("[bold #ef4444]找不到 Open-Companion.ps1[/]")
+    url, _token = load_connection()
+    if os.name == "nt":
+        script = PROJECT_ROOT / "scripts" / "Open-Companion.ps1"
+        if not script.exists():
+            console.print("[bold #ef4444]找不到 Open-Companion.ps1[/]")
+            return
+        try:
+            subprocess.Popen(
+                ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            console.print(f"[#22c55e]已唤起伴生小窗 ({url})[/]")
+        except Exception as exc:
+            console.print(f"[bold #ef4444]唤起伴生小窗失败:[/] {exc}")
         return
+    opener = "open" if sys.platform == "darwin" else "xdg-open"
     try:
         subprocess.Popen(
-            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+            [opener, url],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            start_new_session=True,
         )
-        console.print("[#22c55e]已唤起伴生小窗 (http://127.0.0.1:18765)[/]")
+        console.print(f"[#22c55e]已唤起伴生小窗 ({url})[/]")
     except Exception as exc:
-        console.print(f"[bold #ef4444]唤起伴生小窗失败:[/] {exc}")
+        console.print(f"[bold #ef4444]唤起伴生小窗失败:[/] {exc}\n[#94a3b8]手动打开 {url}[/]")
 
 
 def toggle_browser_window(console: Console, client: httpx.Client, base_url: str, action: str = "toggle") -> None:
