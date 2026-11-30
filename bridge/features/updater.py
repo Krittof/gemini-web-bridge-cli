@@ -187,14 +187,28 @@ def _default_fetch_latest_release(url: str, timeout_s: float) -> Dict[str, Any]:
         "Accept": "application/vnd.github+json",
         "User-Agent": f"gemini-web-bridge-cli/{APP_VERSION}",
     }
-    # Prefer httpx (bundles certifi CA roots, avoiding SSL issues on Python.org macOS installs)
+    last_exc: Optional[Exception] = None
+    # 1) Prefer httpx (bundles certifi CA roots, avoiding SSL issues on Python.org macOS installs)
     if httpx is not None:
-        resp = httpx.get(url, headers=headers, timeout=timeout_s, follow_redirects=True)
-        resp.raise_for_status()
-        return resp.json()
-    req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-        return json.loads(resp.read().decode("utf-8", errors="replace"))
+        for trust_env in (True, False):
+            try:
+                with httpx.Client(trust_env=trust_env, follow_redirects=True, timeout=timeout_s) as c:
+                    resp = c.get(url, headers=headers)
+                    resp.raise_for_status()
+                    return resp.json()
+            except Exception as exc:
+                last_exc = exc
+                # Retry without env vars if malformed NO_PROXY (e.g. '[::1]') broke httpx proxy parsing
+                if trust_env and ("Invalid port" in str(exc) or isinstance(exc, httpx.InvalidURL)):
+                    continue
+                break
+    # 2) Fallback to stdlib urllib (reads Windows registry/macOS system proxy cleanly)
+    try:
+        req = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            return json.loads(resp.read().decode("utf-8", errors="replace"))
+    except Exception as exc:
+        raise (last_exc or exc) from exc
 
 
 def check_for_updates(
