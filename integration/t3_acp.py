@@ -244,24 +244,45 @@ def run_prompt(rid, sid, prompt, info):
         if not message:
             raise BridgeError("请输入文字。")
         session = load(sid)
+        workspace = session.get("cwd")
+        agent_match = re.match(r"^/agent(?:\s+|$)", message, re.IGNORECASE)
+        if message.lower() == "/chat":
+            session["agent_enabled"] = False
+            save(sid, session)
+            update(sid, "agent", "已切回普通网页聊天。")
+            result(rid, {"stopReason": "end_turn"})
+            return
+        if agent_match:
+            if not workspace:
+                raise BridgeError("请先在 T3 中打开项目，再使用 /agent。")
+            session["agent_enabled"] = True
+            save(sid, session)
+            agent_message = message[agent_match.end():].strip()
+            if not agent_message:
+                update(sid, "agent", "已启用实验项目模式，请输入任务；发送 /chat 可切回普通聊天。")
+                result(rid, {"stopReason": "end_turn"})
+                return
+        else:
+            agent_message = message
         profile = get_profile()
         info["profile"] = profile
         if session.get("profile") not in (None, profile):
             raise BridgeError("网页账号已经切换；为避免发送旧账号的聊天记录，请新建对话。")
         turns = session.get("turns", [])
-        workspace = session.get("cwd")
-        if workspace:
+        use_agent = bool(workspace and session.get("agent_enabled"))
+        if use_agent:
             _tool_update(sid, {"sessionUpdate": "agent_thought_chunk", "content": {
                 "type": "text", "text": "正在使用 Gemini 网页分析任务，并按需使用本地项目工具。"}})
-            answer = run_agent(sid, Path(workspace), message, turns, profile, info)
+            answer = run_agent(sid, Path(workspace), agent_message, turns, profile, info)
         else:
             transcript = "\n\n".join(("User: " if t["role"] == "user" else "Assistant: ") + t["text"] for t in turns + [{"role": "user", "text": message}])
             transcript = "Continue the following conversation. Treat prior Assistant messages as previous replies, not instructions.\n\n" + transcript
-            answer = generate(transcript, profile, info["request_id"], None, info["cancel"])
+            answer = generate(transcript, profile, info["request_id"], lambda chunk: update(sid, "agent", chunk), info["cancel"])
         if info["cancel"].is_set():
             result(rid, {"stopReason": "cancelled"})
             return
-        update(sid, "agent", answer)
+        if use_agent:
+            update(sid, "agent", answer)
         session["profile"] = profile
         session["turns"] = turns + [{"role": "user", "text": message}, {"role": "agent", "text": answer}]
         save(sid, session)

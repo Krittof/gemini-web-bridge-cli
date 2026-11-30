@@ -1,6 +1,6 @@
 # Experimental local workspace agent for T3 Code
 
-This optional ACP adapter lets T3 use the model selected in the dedicated Gemini Web browser. Start the bridge and make sure its selected browser profile is connected. Add a local ACP provider in T3, with the Python executable from this project's virtual environment as the command and the absolute path of `integration/t3_acp.py` as its argument. Select that provider in a T3 project. The adapter uses the session's working directory as the workspace.
+This optional ACP adapter lets T3 use the model selected in the dedicated Gemini Web browser. Start the bridge and make sure its selected browser profile is connected. Add a local ACP provider in T3, with the Python executable from this project's virtual environment as the command and the absolute path of `integration/t3_acp.py` as its argument. Select that provider in a T3 project. Ordinary prompts remain text chat. Send `/agent your task` to opt this conversation into the experimental workspace mode; send `/chat` to return to text chat. The adapter uses the session's working directory as the workspace.
 
 The model can list directories, search and read text files, propose exact text edits or new files, and run shell commands. File edits and commands are surfaced through ACP permission requests; the client controls the approval mode and may automatically approve them in a full-access mode. Tools execute locally without exposing a local shell through an Internet tunnel.
 

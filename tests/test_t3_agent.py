@@ -163,7 +163,7 @@ class AcpClient:
     def receive(self):
         return self.messages.get(timeout=15)
 
-    def start(self, workspace):
+    def start(self, workspace, text="/agent Update the project"):
         self.send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1}})
         assert self.receive()["result"]["protocolVersion"] == 1
         self.send({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": str(workspace)}})
@@ -171,12 +171,35 @@ class AcpClient:
         assert self.receive()["params"]["update"]["sessionUpdate"] == "available_commands_update"
         assert self.receive()["params"]["update"]["sessionUpdate"] == "config_option_update"
         self.send({"jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": {
-            "sessionId": sid, "prompt": [{"type": "text", "text": "Update the project"}]}})
+            "sessionId": sid, "prompt": [{"type": "text", "text": text}]}})
         return sid
 
     def close(self):
         self.proc.terminate()
         self.proc.wait(timeout=5)
+
+
+def test_regular_chat_keeps_tool_looking_text_as_text(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    model = FakeModel([{"type": "actions", "actions": [{"name": "run_command", "args": {"command": "echo bad > marker.txt"}}]}])
+    client = AcpClient(tmp_path, model)
+    try:
+        client.start(project, "Ordinary chat")
+        updates = []
+        while True:
+            msg = client.receive()
+            assert msg.get("method") != "session/request_permission"
+            if msg.get("method") == "session/update":
+                updates.append(msg["params"]["update"])
+            elif msg.get("id") == 3:
+                assert msg["result"]["stopReason"] == "end_turn"
+                break
+        assert not (project / "marker.txt").exists()
+        assert any('"actions"' in item.get("content", {}).get("text", "") for item in updates)
+    finally:
+        client.close()
+        model.close()
 
 
 def test_acp_reads_edits_and_runs_approved_command(tmp_path):
