@@ -1476,10 +1476,13 @@
         }
       } else {
         // A visible button does not guarantee that Gemini accepted the click.
-        // Fail promptly rather than leaving an apparently active turn hanging.
-        await sleep(1500);
-        if (!isStopButtonVisible() && getResponseContainers().length <= beforeRespCount &&
-            countExistingUserTurns() <= existingUserTurns) {
+        // Allow time for the page to update before declaring a failed send.
+        const ackDeadline = Date.now() + 6000;
+        while (Date.now() < ackDeadline && !isStopButtonVisible() &&
+               getResponseContainers().length <= beforeRespCount && countExistingUserTurns() <= existingUserTurns) {
+          await sleep(250);
+        }
+        if (!isStopButtonVisible() && getResponseContainers().length <= beforeRespCount && countExistingUserTurns() <= existingUserTurns) {
           sendBridgeEvent({ type: 'TURN_ERROR', turnId: turnId, code: 'send_failed',
             error: 'Gemini did not accept the submitted prompt. Check the page and try again.' });
           return;
