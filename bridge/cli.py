@@ -254,7 +254,7 @@ def print_help(console: Console) -> None:
         ("Ctrl+T", "bold #facc15"), (" 查看思考轨迹（←/→ 翻轮） · ", "#94a3b8"),
         ("F2 / Ctrl+O", "bold #facc15"), (" 隐藏/切换轨迹 · ", "#94a3b8"),
         ("Ctrl+C", "bold #facc15"), (" 强行打断 · ", "#94a3b8"),
-        ("Alt/Option+Enter / Ctrl+J", "bold #facc15"), (" 换行", "#94a3b8"),
+        ("Shift+Enter / Ctrl+J / Alt+Enter", "bold #facc15"), (" 换行", "#94a3b8"),
     )
     console.print(Panel(quick_tips, title="[bold #60a5fa]? 使用指南 / Quick Guide[/]", border_style="#334155", padding=(0, 1)))
 
@@ -1485,6 +1485,16 @@ def toggle_browser_window(console: Console, client: httpx.Client, base_url: str,
         console.print(f"[bold #ef4444]切换网页窗口失败:[/] {exc}")
 
 
+def _is_shift_pressed_win32() -> bool:
+    """Return True if Shift is currently held on Windows (enables Shift+Enter newline in terminals)."""
+    if sys.platform != "win32":
+        return False
+    try:
+        return bool(ctypes.windll.user32.GetAsyncKeyState(0x10) & 0x8000)
+    except Exception:
+        return False
+
+
 def run_tui(client: httpx.Client, base_url: str, token: str) -> int:
     install_windows_close_hook()
     console = Console()
@@ -1517,6 +1527,9 @@ def run_tui(client: httpx.Client, base_url: str, token: str) -> int:
     @kb.add("enter")
     def _accept(event) -> None:
         buf = event.current_buffer
+        if _is_shift_pressed_win32():
+            buf.insert_text("\n")
+            return
         if buf.complete_state:
             comp = buf.complete_state.current_completion
             if comp is not None:
@@ -1532,6 +1545,7 @@ def run_tui(client: httpx.Client, base_url: str, token: str) -> int:
 
     @kb.add("escape", "enter")
     @kb.add("c-j")
+    @kb.add("escape", "[", "1", "3", ";", "2", "u")  # CSI-u Shift+Enter (modern terminals)
     def _newline(event) -> None:
         event.current_buffer.insert_text("\n")
 
