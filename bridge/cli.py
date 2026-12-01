@@ -518,7 +518,7 @@ def _render_markdown_table_ansi(table_lines: list[str], *, width: Optional[int] 
     headers = _split_table_row(table_lines[0])
     aligns = _parse_table_alignments(table_lines[1])
     body_rows = [_split_table_row(ln) for ln in table_lines[2:] if ln.strip()]
-    col_count = max([len(headers), len(aligns)] + [len(r) for r in body_rows])
+    col_count = len(headers) if headers else max([len(aligns)] + [len(r) for r in body_rows], default=0)
     if col_count <= 0:
         return [_style_inline_markdown(ln) for ln in table_lines]
 
@@ -526,6 +526,16 @@ def _render_markdown_table_ansi(table_lines: list[str], *, width: Optional[int] 
         headers.append("")
     while len(aligns) < col_count:
         aligns.append("left")
+
+    # Normalize each body row to exactly col_count columns (merge overflow into last column)
+    norm_rows: list[list[str]] = []
+    for row in body_rows:
+        if len(row) > col_count:
+            extra = " ".join(c for c in row[col_count - 1 :] if c)
+            norm_rows.append(row[: col_count - 1] + [extra])
+        else:
+            norm_rows.append(row + [""] * (col_count - len(row)))
+    body_rows = norm_rows
 
     term_w = width if width is not None else max(48, shutil.get_terminal_size((100, 24)).columns - 1)
     # Estimate natural column display widths so wide description columns get proportional room
