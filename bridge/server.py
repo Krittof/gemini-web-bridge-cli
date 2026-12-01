@@ -866,12 +866,22 @@ async def stream_turn_chunks(
                 lines = [f"**Active Gemini Web Model**: `{active_m}`"]
                 if models:
                     lines.append("\n**Available Models:**")
+                    active_tok = active_m.strip().lower()
                     for m in models:
-                        marker = " *(active)*" if m.lower() == active_m.lower() else ""
+                        ml = m.lower()
+                        is_active = bool(
+                            active_tok
+                            and (
+                                ml == active_tok
+                                or re.search(rf"(?<![a-z0-9]){re.escape(active_tok)}(?![a-z0-9])", ml)
+                            )
+                        )
+                        marker = " *(active)*" if is_active else ""
                         lines.append(f"- `{m}`{marker}")
                 if err:
                     lines.append(f"\n> Note: {err}")
-                lines.append("\nUse `/model <name>` (fuzzy match, e.g. `/model Pro` or `/model Thinking`) to switch.")
+                example_hint = "`/model Neon` or `/model Hydrogen`" if any("neon" in m.lower() or "hydrogen" in m.lower() for m in models) else "`/model Pro` or `/model Thinking`"
+                lines.append(f"\nUse `/model <name>` (fuzzy match, e.g. {example_hint}) to switch.")
                 yield build_gemini_chunk("\n".join(lines), finish_reason="STOP", model_version=model_alias)
             except Exception as exc:
                 yield build_gemini_chunk(f"Failed to query models: `{exc}`", finish_reason="STOP", model_version=model_alias)
@@ -914,7 +924,7 @@ async def stream_turn_chunks(
                 ext.thinking_level = str(resp["thinkingLevel"])
             if resp.get("activeModel"):
                 ext.active_model = str(resp["activeModel"])
-            if isinstance(resp.get("levels"), list) and resp["levels"]:
+            if isinstance(resp.get("levels"), list):
                 ext.available_thinking_levels = [str(x) for x in resp["levels"]]
             await state.broadcast_companion({"type": "STATE", "state": state.snapshot()})
 
@@ -928,7 +938,11 @@ async def stream_turn_chunks(
                     for lv in lvls:
                         mark = " *(active)*" if lv.lower() == (ext.thinking_level or "").lower() else ""
                         lines.append(f"- `{lv}`{mark}")
-                lines.append("\nUse `/think low`, `/think medium`, or `/think high` (or `!think ...` in TUI) to switch.")
+                    lines.append("\nUse `/think low`, `/think medium`, or `/think high` (or `!think ...` in TUI) to switch.")
+                elif resp.get("error"):
+                    lines.append(f"\n> Note: {resp['error']}")
+                else:
+                    lines.append("\nUse `/think low`, `/think medium`, or `/think high` (or `!think ...` in TUI) to switch.")
                 yield build_gemini_chunk("\n".join(lines), finish_reason="STOP", model_version=model_alias)
             elif resp.get("switched"):
                 yield build_gemini_chunk(

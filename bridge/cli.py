@@ -18,6 +18,7 @@ import argparse
 import atexit
 import codecs
 import ctypes
+import io
 import json
 import os
 import re
@@ -42,6 +43,7 @@ from prompt_toolkit.formatted_text import HTML
 from prompt_toolkit.history import FileHistory
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.styles import Style as PTStyle
+from rich import box
 from rich.cells import cell_len, get_character_cell_size
 from rich.console import Console, Group
 from rich.live import Live
@@ -436,6 +438,140 @@ def _style_inline_markdown(line: str) -> str:
     return f"{ANS}{out}{RESET}"
 
 
+_INLINE_CELL_TOKEN_RE = re.compile(
+    r"\[([^\]]+)\]\((https?://[^)]+)\)"
+    r"|`([^`]+)`"
+    r"|\*\*([^*]+)\*\*"
+    r"|\*([^*]+)\*"
+    r"|<br\s*/?>"
+)
+_TABLE_SEP_CELL_RE = re.compile(r"^\s*:?-{2,}:?\s*$")
+
+
+def _is_table_candidate_line(line: str) -> bool:
+    s = line.strip()
+    return bool(s and "|" in s)
+
+
+def _split_table_row(line: str) -> list[str]:
+    s = line.strip()
+    if s.startswith("|"):
+        s = s[1:]
+    if s.endswith("|") and not s.endswith(r"\|"):
+        s = s[:-1]
+    return [cell.strip().replace(r"\|", "|") for cell in re.split(r"(?<!\\)\|", s)]
+
+
+def _is_table_separator_line(line: str) -> bool:
+    s = line.strip()
+    if not s or "|" not in s:
+        return False
+    has_outer_pipes = s.startswith("|") or s.endswith("|")
+    cells = _split_table_row(s)
+    if not cells or (not has_outer_pipes and len(cells) < 2):
+        return False
+    return all(bool(_TABLE_SEP_CELL_RE.match(c)) for c in cells)
+
+
+def _parse_table_alignments(sep_line: str) -> list[str]:
+    aligns: list[str] = []
+    for c in _split_table_row(sep_line):
+        t = c.strip()
+        if t.startswith(":") and t.endswith(":"):
+            aligns.append("center")
+        elif t.endswith(":"):
+            aligns.append("right")
+        else:
+            aligns.append("left")
+    return aligns
+
+
+def _inline_md_to_rich_text(cell: str, *, base_style: str = "#e2e8f0") -> Text:
+    """Convert inline Markdown inside a table cell to Rich Text for exact CJK/ANSI wrapping."""
+    txt = Text()
+    pos = 0
+    for m in _INLINE_CELL_TOKEN_RE.finditer(cell):
+        if m.start() > pos:
+            txt.append(cell[pos : m.start()], style=base_style)
+        if m.group(1) is not None and m.group(2) is not None:
+            # Clickable OSC 8 link (keeps columns narrow & aligned without dumping raw URLs)
+            txt.append(m.group(1), style=f"underline #60a5fa link {m.group(2)}")
+        elif m.group(3) is not None:
+            txt.append(f" {m.group(3)} ", style="#7dd3fc on #1e293b")
+        elif m.group(4) is not None:
+            txt.append(m.group(4), style="bold #f8fafc")
+        elif m.group(5) is not None:
+            txt.append(m.group(5), style=f"italic {base_style}")
+        else:
+            txt.append("\n")
+        pos = m.end()
+    if pos < len(cell):
+        txt.append(cell[pos:], style=base_style)
+    return txt
+
+
+def _render_markdown_table_ansi(table_lines: list[str], *, width: Optional[int] = None) -> list[str]:
+    """Render a GFM Markdown table into width-aware, CJK-aligned true-color ANSI lines via Rich."""
+    if len(table_lines) < 2 or not _is_table_separator_line(table_lines[1]):
+        return [_style_inline_markdown(ln) for ln in table_lines]
+
+    headers = _split_table_row(table_lines[0])
+    aligns = _parse_table_alignments(table_lines[1])
+    body_rows = [_split_table_row(ln) for ln in table_lines[2:] if ln.strip()]
+    col_count = max([len(headers), len(aligns)] + [len(r) for r in body_rows])
+    if col_count <= 0:
+        return [_style_inline_markdown(ln) for ln in table_lines]
+
+    while len(headers) < col_count:
+        headers.append("")
+    while len(aligns) < col_count:
+        aligns.append("left")
+
+    term_w = width if width is not None else max(48, shutil.get_terminal_size((100, 24)).columns - 1)
+    # Estimate natural column display widths so wide description columns get proportional room
+    col_widths = [max(4, cell_len(_inline_md_to_rich_text(headers[i]).plain)) for i in range(col_count)]
+    for row in body_rows:
+        for i in range(min(col_count, len(row))):
+            w = cell_len(_inline_md_to_rich_text(row[i]).plain)
+            if w > col_widths[i]:
+                col_widths[i] = w
+    # Overhead: 1 left border + col_count * (2 padding + 1 right border)
+    natural_total = sum(col_widths) + col_count * 3 + 1
+    needs_wrap = natural_total > term_w
+
+    tbl = Table(
+        box=box.HORIZONTALS,
+        border_style="#475569",
+        header_style="bold #93c5fd",
+        show_lines=True,
+        padding=(0, 1),
+        expand=needs_wrap,
+    )
+    for idx in range(col_count):
+        # Smooth sub-linear ratio so long text columns get more room without crushing short columns
+        ratio = max(1, min(4, int((col_widths[idx] ** 0.5) / 2.2))) if needs_wrap else None
+        tbl.add_column(
+            _inline_md_to_rich_text(headers[idx], base_style="bold #93c5fd"),
+            justify=aligns[idx],  # type: ignore[arg-type]
+            overflow="fold",
+            ratio=ratio,
+        )
+    for row in body_rows:
+        padded = row[:col_count] + [""] * max(0, col_count - len(row))
+        tbl.add_row(*[_inline_md_to_rich_text(cell) for cell in padded])
+
+    buf = io.StringIO()
+    temp_console = Console(
+        file=buf,
+        force_terminal=True,
+        color_system="truecolor",
+        width=term_w,
+        legacy_windows=False,
+    )
+    temp_console.print(tbl)
+    return buf.getvalue().splitlines()
+
+
 def _typewriter_ansi(text: str) -> None:
     """Emit styled ANSI string smoothly character-by-character without breaking ANSI escape codes."""
     if not text:
@@ -467,6 +603,8 @@ class _StreamRenderer:
         self.in_code = False
         self.code_lang = ""
         self.line_buf = ""
+        self.table_buf: list[str] = []
+        self.in_table = False
 
     def record_thought(self, delta: str) -> str:
         """Record incoming thought delta and return the latest deduplicated single-line step preview."""
@@ -532,9 +670,25 @@ class _StreamRenderer:
             self.in_thought = False
             self.thought_line_start = True
 
+    def _flush_table_buf(self) -> None:
+        if not self.table_buf:
+            return
+        buffered = self.table_buf
+        was_table = self.in_table
+        self.table_buf = []
+        self.in_table = False
+        if was_table and len(buffered) >= 2:
+            for rendered in _render_markdown_table_ansi(buffered):
+                sys.stdout.write(rendered + "\n")
+            sys.stdout.flush()
+        else:
+            for ln in buffered:
+                _typewriter_ansi(_style_inline_markdown(ln) + "\n")
+
     def _emit_complete_line(self, line: str) -> None:
         stripped = line.strip()
         if stripped.startswith("```"):
+            self._flush_table_buf()
             if not self.in_code:
                 self.in_code = True
                 self.code_lang = stripped[3:].strip()
@@ -552,8 +706,26 @@ class _StreamRenderer:
         if self.in_code:
             sys.stdout.write(_highlight_code_line(line, self.code_lang))
             sys.stdout.flush()
-        else:
-            _typewriter_ansi(_style_inline_markdown(line) + "\n")
+            return
+
+        if self.in_table:
+            if _is_table_candidate_line(line):
+                self.table_buf.append(line)
+                return
+            self._flush_table_buf()
+
+        if self.table_buf:
+            if _is_table_separator_line(line):
+                self.table_buf.append(line)
+                self.in_table = True
+                return
+            self._flush_table_buf()
+
+        if _is_table_candidate_line(line):
+            self.table_buf.append(line)
+            return
+
+        _typewriter_ansi(_style_inline_markdown(line) + "\n")
 
     def emit_answer(self, delta: str) -> None:
         self._finish_thought_if_open()
@@ -564,19 +736,21 @@ class _StreamRenderer:
 
     def flush(self) -> None:
         if self.line_buf:
+            trailing = self.line_buf
+            self.line_buf = ""
             if self.in_code:
-                sys.stdout.write(_highlight_code_line(self.line_buf, self.code_lang))
+                sys.stdout.write(_highlight_code_line(trailing, self.code_lang))
                 sys.stdout.write("\033[38;2;71;85;105m╰" + "─" * 40 + "\033[0m\n")
                 self.in_code = False
             else:
-                _typewriter_ansi(_style_inline_markdown(self.line_buf) + "\n")
-            self.line_buf = ""
+                self._emit_complete_line(trailing)
             sys.stdout.flush()
-        elif self.in_thought:
+        self._flush_table_buf()
+        if self.in_thought:
             self._finish_thought_if_open()
 
 
-_ANSI_STRIP_RE = re.compile(r"\033\[[0-9;]*m")
+_ANSI_STRIP_RE = re.compile(r"\033\[[0-9;]*m|\033\]8;[^\033\x07]*(?:\033\\|\x07)")
 
 
 def _visual_rows_for_line(line: str, cols: int) -> int:
@@ -593,9 +767,25 @@ def _render_answer_lines_ansi(answer_md: str) -> list[str]:
     out: list[str] = []
     in_code = False
     code_lang = ""
+    table_buf: list[str] = []
+    in_table = False
+
+    def flush_table() -> None:
+        nonlocal table_buf, in_table
+        if not table_buf:
+            return
+        if in_table and len(table_buf) >= 2:
+            out.extend(_render_markdown_table_ansi(table_buf))
+        else:
+            for ln in table_buf:
+                out.append(_style_inline_markdown(ln))
+        table_buf = []
+        in_table = False
+
     for line in answer_md.splitlines():
         stripped = line.strip()
         if stripped.startswith("```"):
+            flush_table()
             if not in_code:
                 in_code = True
                 code_lang = stripped[3:].strip()
@@ -609,8 +799,23 @@ def _render_answer_lines_ansi(answer_md: str) -> list[str]:
             continue
         if in_code:
             out.append(_highlight_code_line(line, code_lang).rstrip("\r\n"))
-        else:
-            out.append(_style_inline_markdown(line))
+            continue
+        if in_table:
+            if _is_table_candidate_line(line):
+                table_buf.append(line)
+                continue
+            flush_table()
+        if table_buf:
+            if _is_table_separator_line(line):
+                table_buf.append(line)
+                in_table = True
+                continue
+            flush_table()
+        if _is_table_candidate_line(line):
+            table_buf.append(line)
+            continue
+        out.append(_style_inline_markdown(line))
+    flush_table()
     if in_code:
         out.append("\033[38;2;71;85;105m╰" + "─" * 40 + "\033[0m")
     return out

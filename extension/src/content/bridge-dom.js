@@ -297,33 +297,142 @@
     return getActiveModelAndThinking().thinkingLevel;
   }
 
+  async function closeVisibleMenus() {
+    const backdrops = document.querySelectorAll('.cdk-overlay-backdrop.cdk-overlay-backdrop-showing, .cdk-overlay-backdrop');
+    backdrops.forEach(function (bd) {
+      try { bd.click(); } catch (e) {}
+    });
+    const escOpts = { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true };
+    try { document.dispatchEvent(new KeyboardEvent('keydown', escOpts)); } catch (e) {}
+    try { if (document.body) document.body.dispatchEvent(new KeyboardEvent('keydown', escOpts)); } catch (e) {}
+    try { window.dispatchEvent(new KeyboardEvent('keydown', escOpts)); } catch (e) {}
+    await sleep(180);
+  }
+
+  function extractMenuItemSegments(el) {
+    const clone = el.cloneNode(true);
+    clone.querySelectorAll('mat-icon, svg, .mat-icon').forEach(function (n) { n.remove(); });
+    const segments = [];
+    if (typeof document !== 'undefined' && document.createTreeWalker && typeof NodeFilter !== 'undefined') {
+      const walker = document.createTreeWalker(clone, NodeFilter.SHOW_TEXT, null);
+      let tNode;
+      while ((tNode = walker.nextNode())) {
+        const seg = normText(tNode.nodeValue);
+        if (seg && segments[segments.length - 1] !== seg) {
+          segments.push(seg);
+        }
+      }
+    } else {
+      const walk = function (node) {
+        if (!node) return;
+        if (node.nodeType === Node.TEXT_NODE) {
+          const seg = normText(node.nodeValue);
+          if (seg && segments[segments.length - 1] !== seg) segments.push(seg);
+          return;
+        }
+        if (node.childNodes) {
+          for (let i = 0; i < node.childNodes.length; i++) walk(node.childNodes[i]);
+        }
+      };
+      walk(clone);
+    }
+    return segments;
+  }
+
   function collectVisibleMenuItems(beforeButtons) {
     const items = [];
     const seen = new Set();
     const nodes = document.querySelectorAll(
-      '.cdk-overlay-container [role="menuitem"], .cdk-overlay-container [role="menuitemradio"], .cdk-overlay-container [role="option"], .cdk-overlay-container button, .cdk-overlay-container [tabindex="0"], [role="menu"] [role="menuitem"], [role="menu"] [role="menuitemradio"], [role="menu"] button, [role="listbox"] [role="option"], [role="dialog"] button, .mat-mdc-menu-panel button, bard-mode-switcher-menu button'
+      '.cdk-overlay-container [role="menuitem"], .cdk-overlay-container [role="menuitemradio"], .cdk-overlay-container [role="option"], .cdk-overlay-container button, .cdk-overlay-container .mat-mdc-menu-item, .cdk-overlay-container [tabindex="0"], [role="menu"] [role="menuitem"], [role="menu"] [role="menuitemradio"], [role="menu"] button, [role="listbox"] [role="option"], [role="dialog"] button, .mat-mdc-menu-panel button, .mat-mdc-menu-panel [role="menuitem"], .mat-mdc-menu-panel [role="menuitemradio"], bard-mode-switcher-menu button, bard-mode-switcher-menu [role="menuitem"], bard-mode-switcher-menu [role="menuitemradio"], [data-test-id*="bard-mode-option"]'
     );
     const allCandidates = Array.from(nodes);
     if (beforeButtons) {
-      document.querySelectorAll('button, [role="menuitem"], [role="option"]').forEach(function (el) {
+      document.querySelectorAll('button, [role="menuitem"], [role="menuitemradio"], [role="option"]').forEach(function (el) {
         if (!beforeButtons.has(el)) allCandidates.push(el);
       });
     }
     for (const el of allCandidates) {
       if (!isVisible(el)) continue;
-      const clone = el.cloneNode(true);
-      clone.querySelectorAll('mat-icon, svg').forEach(function (n) { n.remove(); });
-      const fullText = normText(clone.textContent);
+      // Avoid duplicate parent/child matches when an inner button sits inside a menuitem wrapper
+      if (allCandidates.some(function (other) { return other !== el && el.contains(other) && isVisible(other); })) {
+        continue;
+      }
+      const iconTexts = Array.from(el.querySelectorAll('mat-icon, .mat-icon'))
+        .map(function (n) { return normText(n.textContent).toLowerCase(); });
+      const locked = !!(
+        el.disabled ||
+        el.getAttribute('aria-disabled') === 'true' ||
+        iconTexts.some(function (t) { return t === 'lock' || t === 'lock_outline' || t === 'locked'; })
+      );
+      const selected = !!(
+        el.getAttribute('aria-checked') === 'true' ||
+        el.getAttribute('aria-selected') === 'true' ||
+        iconTexts.some(function (t) { return t === 'check' || t === 'done' || t === 'check_circle'; })
+      );
+      const segments = extractMenuItemSegments(el);
+      const fullText = normText(segments.join(' '));
       if (!fullText || fullText.length > 220) continue;
-      // Primary title is usually the first line or strong/title span
-      const titleEl = el.querySelector('.title, .mode-title, .gds-label-l, .gds-title-s, [class*="title"], strong, span');
-      const label = normText(titleEl ? titleEl.textContent : fullText.split('\n')[0]).slice(0, 60);
+      // Preserve both title and model subtitle (e.g. "Everyday help — 4 Hydrogen", "Deeper analysis — 4 Neon")
+      let label = segments.length >= 2
+        ? (segments[0] + ' — ' + segments[1])
+        : segments[0];
+      label = normText(label).slice(0, 80);
+      if (locked && label.indexOf('(locked)') === -1) {
+        label = label + ' (locked)';
+      }
       const key = label.toLowerCase();
       if (!label || seen.has(key)) continue;
       seen.add(key);
-      items.push({ el: el, label: label, description: fullText });
+      items.push({ el: el, label: label, description: fullText, locked: locked, selected: selected });
     }
     return items;
+  }
+
+  function filterModelMenuItems(items) {
+    return items.filter(function (it) {
+      const l = it.label.trim();
+      if (/^(full table|list view|close|dismiss|upgrade|unlock\b|learn more)/i.test(l)) return false;
+      if (/^\d{1,3}\s*—\s*[A-Z][a-z]?$/i.test(l)) return false;
+      return true;
+    });
+  }
+
+  async function openModelPickerMenu(btn) {
+    // Ensure no stale overlay from an earlier call is still open and intercepting clicks
+    await closeVisibleMenus();
+    const before = new Set(document.querySelectorAll('button, [role="menuitem"], [role="menuitemradio"], [role="option"]'));
+    dispatchRealClick(btn);
+    const deadline = Date.now() + 1400;
+    let retriedPlainClick = false;
+    let rawItems = [];
+    while (Date.now() < deadline) {
+      await sleep(120);
+      rawItems = collectVisibleMenuItems(before);
+      if (rawItems.length) break;
+      const overlayItems = collectVisibleMenuItems(null);
+      if (overlayItems.length) {
+        rawItems = overlayItems;
+        break;
+      }
+      if (!retriedPlainClick && Date.now() > deadline - 700) {
+        retriedPlainClick = true;
+        try { btn.click(); } catch (e) {}
+      }
+    }
+    if (!rawItems.length) return [];
+
+    // Gemini 4 model picker can open in periodic-table ("Full table") view;
+    // switch to "List view" so we get the clean human-readable model list.
+    const listViewBtn = rawItems.find(function (it) { return /^list\s*view$/i.test(it.label); });
+    const hasPeriodicCells = rawItems.some(function (it) { return /^\d{1,3}\s*—\s*[A-Z][a-z]?$/i.test(it.label); });
+    if (listViewBtn && hasPeriodicCells) {
+      dispatchRealClick(listViewBtn.el);
+      await sleep(300);
+      const afterList = collectVisibleMenuItems(before);
+      if (afterList.length) rawItems = afterList;
+    }
+
+    return filterModelMenuItems(rawItems);
   }
 
   /* --------------------------------------------------- Chat / Task Mode */
@@ -489,15 +598,13 @@
     if (!btn) {
       return { ok: false, activeModel: current, models: [], error: 'Model picker button not found on page.' };
     }
-    const before = new Set(document.querySelectorAll('button, [role="menuitem"], [role="option"]'));
-    dispatchRealClick(btn);
-    await sleep(500);
-    const items = collectVisibleMenuItems(before);
-    const names = items.map(function (it) { return it.label; });
-    // Close popover cleanly
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
-    await sleep(150);
-    return { ok: true, activeModel: current, models: names };
+    try {
+      const items = await openModelPickerMenu(btn);
+      const names = items.map(function (it) { return it.label; });
+      return { ok: true, activeModel: current, models: names };
+    } finally {
+      await closeVisibleMenus();
+    }
   }
 
   async function switchModel(targetName) {
@@ -506,14 +613,11 @@
     if (!btn) {
       return { ok: false, switched: false, activeModel: '', models: [], error: 'Model picker button not found.' };
     }
-    const before = new Set(document.querySelectorAll('button, [role="menuitem"], [role="option"]'));
-    dispatchRealClick(btn);
-    await sleep(500);
-    const items = collectVisibleMenuItems(before);
+    const items = await openModelPickerMenu(btn);
     const names = items.map(function (it) { return it.label; });
 
     if (!items.length) {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+      await closeVisibleMenus();
       return { ok: false, switched: false, activeModel: getActiveModelLabel(), models: [], error: 'No model options visible in picker.' };
     }
 
@@ -523,7 +627,7 @@
       || items.find(function (it) { return it.description.toLowerCase().indexOf(tl) !== -1; });
 
     if (!best) {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+      await closeVisibleMenus();
       return {
         ok: false,
         switched: false,
@@ -533,24 +637,50 @@
       };
     }
 
+    if (best.locked) {
+      await closeVisibleMenus();
+      return {
+        ok: false,
+        switched: false,
+        activeModel: getActiveModelLabel(),
+        models: names,
+        error: 'Model "' + best.label + '" is locked on this Google account.'
+      };
+    }
+
     dispatchRealClick(best.el);
     await sleep(600);
+    await closeVisibleMenus();
     const updated = getActiveModelLabel() || best.label;
     return { ok: true, switched: true, activeModel: updated, thinkingLevel: getActiveThinkingLevel(), models: names };
   }
 
+  function findDedicatedThinkingButton() {
+    const selectors = [
+      'button[aria-label*="thinking" i]',
+      'button[aria-label*="思考深度"]',
+      'button[aria-label*="思考等级"]',
+      'button[aria-label*="思考级别"]'
+    ];
+    for (const sel of selectors) {
+      const list = document.querySelectorAll(sel);
+      for (const btn of list) {
+        if (isVisible(btn)) return btn;
+      }
+    }
+    return null;
+  }
+
   async function switchThinkingLevel(targetLevel) {
     const target = normText(targetLevel);
-    const btn = findModelPickerButton();
+    const dedicatedBtn = findDedicatedThinkingButton();
+    const btn = dedicatedBtn || findModelPickerButton();
     if (!btn) {
       return { ok: false, switched: false, thinkingLevel: '', levels: [], error: 'Model picker button not found.' };
     }
-    const before1 = new Set(document.querySelectorAll('button, [role="menuitem"], [role="menuitemradio"], [role="option"]'));
-    dispatchRealClick(btn);
-    await sleep(450);
 
-    let items = collectVisibleMenuItems(before1);
-    // If a "Thinking level" submenu trigger exists, click it to reveal Low/Medium/High choices
+    let items = await openModelPickerMenu(btn);
+    // If a "Thinking level" submenu trigger exists inside the model menu, click it to reveal Low/Medium/High choices
     const tlTrigger = items.find(function (it) {
       return /thinking\s*level|思考深度|思考等级|思考级别/i.test(it.label + ' ' + it.description);
     });
@@ -562,17 +692,29 @@
       if (subItems.length) items = subItems;
     }
 
+    // Strictly keep only real thinking-level options; NEVER fall back to returning model names!
     const levelItems = items.filter(function (it) {
-      return /(minimal|low|medium|high|max|auto|极简|低|中|高|最高|自动)/i.test(it.label) &&
-        !/thinking\s*level|思考深度|思考等级/i.test(it.label);
+      const text = it.label + ' ' + it.description;
+      return /\b(minimal|low|medium|high|max|auto)\b|(极简|低|中|高|最高|自动)/i.test(text) &&
+        !/thinking\s*level|思考深度|思考等级|思考级别/i.test(it.label) &&
+        !/everyday\s*help|deeper\s*analysis|code\s*&\s*complex/i.test(text);
     });
-    const pool = levelItems.length ? levelItems : items;
-    const names = pool.map(function (it) { return it.label; });
+    const names = levelItems.map(function (it) { return it.label; });
+
+    if (!levelItems.length) {
+      await closeVisibleMenus();
+      return {
+        ok: !target,
+        switched: false,
+        activeModel: getActiveModelLabel(),
+        thinkingLevel: getActiveThinkingLevel(),
+        levels: [],
+        error: 'Current Gemini Web model does not expose a separate Thinking Level menu.'
+      };
+    }
 
     if (!target) {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
-      await sleep(120);
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+      await closeVisibleMenus();
       return {
         ok: true,
         switched: false,
@@ -593,16 +735,16 @@
     };
     const aliases = aliasMap[tl] || [tl];
 
-    let best = pool.find(function (it) {
+    let best = levelItems.find(function (it) {
       const l = it.label.toLowerCase();
       return aliases.some(function (a) { return l === a; });
-    }) || pool.find(function (it) {
+    }) || levelItems.find(function (it) {
       const l = (it.label + ' ' + it.description).toLowerCase();
       return aliases.some(function (a) { return l.indexOf(a) !== -1; });
     });
 
     if (!best) {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+      await closeVisibleMenus();
       return {
         ok: false,
         switched: false,
@@ -615,9 +757,7 @@
 
     dispatchRealClick(best.el);
     await sleep(550);
-    // Close menu if still open
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
-    await sleep(150);
+    await closeVisibleMenus();
     return {
       ok: true,
       switched: true,
