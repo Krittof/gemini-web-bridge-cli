@@ -1773,7 +1773,13 @@
 
           // Extract current Markdown
           if (targetResp) {
-            const md = extractResponseMarkdown(targetResp);
+            let md = extractResponseMarkdown(targetResp);
+            // While Gemini is still streaming, do not emit a premature closing ``` fence
+            // for a trailing <code-block> that is still growing — otherwise each new chunk
+            // breaks prefix matching and injects broken code-block borders mid-text.
+            if (stopVisible && md && /\n```$/.test(md)) {
+              md = md.slice(0, -4);
+            }
             if (md && md !== lastText) {
               let delta = '';
               if (md.startsWith(lastText)) {
