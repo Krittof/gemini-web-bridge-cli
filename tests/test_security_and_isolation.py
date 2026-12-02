@@ -121,3 +121,51 @@ def test_cors_allow_origins_follow_startup_configured_port(tmp_path):
     ).stdout
     assert "200 http://127.0.0.1:20000" in out
     assert "403 None" in out
+
+
+def test_media_store_follows_startup_configured_port(tmp_path):
+    (tmp_path / "config.json").write_text(json.dumps({"port": 20000}), encoding="utf-8")
+    env = os.environ.copy()
+    env["GEMINI_BRIDGE_ROOT"] = str(tmp_path)
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
+    code = "from bridge.server import state; print(state.media_store.base_http_url)"
+    out = subprocess.run(
+        [sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True
+    ).stdout.strip()
+    assert out == "http://127.0.0.1:20000"
+
+
+def test_small_final_text_reflow_is_reconciled_by_server(monkeypatch):
+    ext = SimpleNamespace(
+        profile_id="default",
+        editor_ready=True,
+        url="https://gemini.google.com/app",
+        last_seen=1,
+        active_model="Neon",
+        ws=SimpleNamespace(send_text=AsyncMock()),
+    )
+    monkeypatch.setattr(server.state, "config", {"profiles": {"active": "default"}, "stream": {"turn_timeout_s": 10}})
+    monkeypatch.setattr(server.state, "broadcast_companion", AsyncMock())
+    monkeypatch.setattr(server.state, "record_usage_event", lambda **_kw: None)
+
+    async def fake_send_text(raw):
+        msg = json.loads(raw)
+        tid = msg["turnId"]
+        q = server.state.active_turn_queues[tid]
+        await q.put({"type": "STREAM_DELTA", "turnId": tid, "delta": "abc"})
+        # Length diff is 5 (<= 8), previously bypassed server fallback
+        await q.put({"type": "TURN_DONE", "turnId": tid, "finalText": "abd**e**", "toolCards": 0})
+
+    ext.ws.send_text = fake_send_text
+
+    async def collect():
+        return [
+            ev
+            async for ev in server.execute_web_turn(
+                ext, prompt_text="hi", images=[], apply_prefix=False, count_in_session=False
+            )
+        ]
+
+    events = asyncio.run(collect())
+    deltas = [e["text"] for e in events if e["kind"] == "delta"]
+    assert deltas == ["abc", "d**e**"]

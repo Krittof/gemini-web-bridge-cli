@@ -1501,6 +1501,36 @@
 
   /* ------------------------------------------------ Main Turn Execution */
 
+  function computeMarkdownDelta(prevText, nextText) {
+    if (!nextText || nextText === prevText) return '';
+    if (!prevText) return nextText;
+    if (nextText.startsWith(prevText)) {
+      return nextText.slice(prevText.length);
+    }
+    // Handle Angular streaming reflow (e.g. "多场景" retroactively wrapped into "**多场景应用**")
+    // Search near the previous plain-text offset (NOT lastIndexOf over the whole document!)
+    // so repeated phrases or closing code fences never skip intermediate paragraphs.
+    const plainLast = prevText.replace(/\*\*/g, '');
+    const tail = plainLast.slice(-16);
+    const plainMd = nextText.replace(/\*\*/g, '');
+    const searchFrom = Math.max(0, plainLast.length - 48);
+    const tailIdx = tail.length >= 2 ? plainMd.indexOf(tail, searchFrom) : -1;
+    if (tailIdx !== -1) {
+      const plainAfter = plainMd.slice(tailIdx + tail.length);
+      let need = plainAfter.length;
+      let cut = nextText.length;
+      while (cut > 0 && need > 0) {
+        cut--;
+        if (nextText[cut] !== '*') need--;
+      }
+      return nextText.slice(cut);
+    }
+    let p = 0;
+    const maxP = Math.min(prevText.length, nextText.length);
+    while (p < maxP && prevText.charCodeAt(p) === nextText.charCodeAt(p)) p++;
+    return nextText.slice(p);
+  }
+
   async function runTurn(payload) {
     const turnId = payload.turnId;
     const text = payload.text || '';
@@ -1511,33 +1541,60 @@
     const minCapturePx = Number(payload.minCapturePx) || 128;
 
     if (activeTurn) {
-      activeTurn.cancelled = true;
-      if (activeTurn.cleanup) activeTurn.cleanup();
+      activeTurn.cancel('Turn cancelled by newer request');
     }
 
     const turnState = {
       turnId: turnId,
       cancelled: false,
-      cleanup: null
+      terminalEmitted: false,
+      promptSubmitted: false,
+      editor: null,
+      cleanup: null,
+      emitError: function (code, error) {
+        if (this.terminalEmitted) return;
+        this.terminalEmitted = true;
+        sendBridgeEvent({
+          type: 'TURN_ERROR',
+          turnId: this.turnId,
+          code: code || 'turn_error',
+          error: String(error || 'Unknown error')
+        });
+      },
+      cancel: function (reason) {
+        if (this.cancelled) return;
+        this.cancelled = true;
+        if (!this.promptSubmitted && this.editor) {
+          try { clearEditor(this.editor); } catch (e) {}
+        }
+        if (this.cleanup) {
+          try { this.cleanup(); } catch (e) {}
+        }
+        this.emitError('interrupted', reason || 'Interrupted by user');
+      }
     };
     activeTurn = turnState;
 
     try {
       if (payload.newChat) {
         await openNewChat();
+        if (turnState.cancelled) return;
         await sleep(500);
+        if (turnState.cancelled) return;
       }
 
       const editor = findEditor();
       if (!editor) {
-        sendBridgeEvent({
-          type: 'TURN_ERROR',
-          turnId: turnId,
-          code: 'no_editor',
-          error: 'Could not find Gemini composer editor on page. Ensure you are signed into https://gemini.google.com/app.'
-        });
+        if (!turnState.cancelled) {
+          turnState.emitError(
+            'no_editor',
+            'Could not find Gemini composer editor on page. Ensure you are signed into https://gemini.google.com/app.'
+          );
+        }
         return;
       }
+      turnState.editor = editor;
+      if (turnState.cancelled) return;
 
       const existingResponses = getResponseContainers();
       const beforeRespCount = existingResponses.length;
@@ -1551,22 +1608,29 @@
         if ((want === 'task' || want === 'chat') && curMode !== want) {
           const modeBtns = findChatModeButtons();
           const modeEl = want === 'task' ? modeBtns.task : modeBtns.chat;
-          if (modeEl) {
+          if (modeEl && !turnState.cancelled) {
             dispatchRealClick(modeEl);
             await sleep(220);
           }
         }
       }
+      if (turnState.cancelled) return;
 
       // 1) Attach outbound images (if any)
       if (images.length) {
         await attachImages(editor, images, turnId);
+        if (turnState.cancelled) return;
       }
 
       // 2) Clear editor & inject @chip MCP prefix if active
+      if (turnState.cancelled) return;
       clearEditor(editor);
       if (prefixConfig && prefixConfig.apply) {
         await injectMcpChipPrefix(editor, prefixConfig, turnId);
+        if (turnState.cancelled) {
+          try { clearEditor(editor); } catch (e) {}
+          return;
+        }
         if (prefixConfig.extra_prefix) {
           const applyExtra = prefixConfig.extra_prefix_scope === 'always' || existingUserTurns === 0;
           if (applyExtra) {
@@ -1576,47 +1640,69 @@
       }
 
       // 3) Insert user prompt text
+      if (turnState.cancelled) {
+        try { clearEditor(editor); } catch (e) {}
+        return;
+      }
       if (text) {
         insertTextAtCursor(editor, text);
       }
+      if (turnState.cancelled) {
+        try { clearEditor(editor); } catch (e) {}
+        return;
+      }
 
       if (text && !(editor.innerText || '').trim()) {
-        sendBridgeEvent({
-          type: 'TURN_ERROR',
-          turnId: turnId,
-          code: 'input_failed',
-          error: 'Could not enter the prompt into the Gemini composer.'
-        });
+        turnState.emitError('input_failed', 'Could not enter the prompt into the Gemini composer.');
         return;
       }
 
       await sleep(60);
+      if (turnState.cancelled) {
+        try { clearEditor(editor); } catch (e) {}
+        return;
+      }
       sendBridgeEvent({ type: 'TURN_STAGE', turnId: turnId, stage: 'sending' });
 
       // 4) Click Send (or fallback Enter)
       let sent = false;
       const sendDeadline = Date.now() + 5000;
       while (Date.now() < sendDeadline) {
+        if (turnState.cancelled) {
+          try { clearEditor(editor); } catch (e) {}
+          return;
+        }
         const sendBtn = findSendButton();
         if (sendBtn) {
+          if (turnState.cancelled) {
+            try { clearEditor(editor); } catch (e) {}
+            return;
+          }
+          turnState.promptSubmitted = true;
           dispatchRealClick(sendBtn);
           sent = true;
           break;
         }
         await sleep(150);
       }
+      if (turnState.cancelled) {
+        if (!turnState.promptSubmitted) {
+          try { clearEditor(editor); } catch (e) {}
+        }
+        return;
+      }
       if (!sent) {
+        turnState.promptSubmitted = true;
         editor.focus();
         editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
         await sleep(800);
+        if (turnState.cancelled) return;
         // If neither response container grew nor Stop button appeared, fail fast instead of hanging!
         if (!isStopButtonVisible() && getResponseContainers().length <= beforeRespCount && countExistingUserTurns() <= existingUserTurns) {
-          sendBridgeEvent({
-            type: 'TURN_ERROR',
-            turnId: turnId,
-            code: 'send_failed',
-            error: 'Could not submit prompt (Send button stayed disabled — please restore the Gemini browser window from minimized/hidden state).'
-          });
+          turnState.emitError(
+            'send_failed',
+            'Could not submit prompt (Send button stayed disabled — please restore the Gemini browser window from minimized/hidden state).'
+          );
           return;
         }
       } else {
@@ -1625,31 +1711,31 @@
         const ackDeadline = Date.now() + 6000;
         while (
           Date.now() < ackDeadline &&
+          !turnState.cancelled &&
           !isStopButtonVisible() &&
           getResponseContainers().length <= beforeRespCount &&
           countExistingUserTurns() <= existingUserTurns
         ) {
           await sleep(250);
         }
+        if (turnState.cancelled) return;
         if (
           !isStopButtonVisible() &&
           getResponseContainers().length <= beforeRespCount &&
           countExistingUserTurns() <= existingUserTurns
         ) {
-          sendBridgeEvent({
-            type: 'TURN_ERROR',
-            turnId: turnId,
-            code: 'send_failed',
-            error: 'Gemini did not accept the submitted prompt. Check the page and try again.'
-          });
+          turnState.emitError('send_failed', 'Gemini did not accept the submitted prompt. Check the page and try again.');
           return;
         }
       }
+
+      if (turnState.cancelled) return;
 
       // 5) Stream newly appended response container
       const startedAt = Date.now();
       let targetResp = null;
       let lastText = '';
+      let lastRawMd = '';
       let lastThought = '';
       let lastChangeAt = Date.now();
       let seenActivity = false;
@@ -1679,8 +1765,13 @@
         }
 
         turnState.cleanup = function () {
-          finish(new Error('Turn cancelled by newer request'));
+          finish(new Error('Turn cancelled'));
         };
+
+        if (turnState.cancelled) {
+          finish(new Error('Turn cancelled'));
+          return;
+        }
 
         function checkProgress() {
           if (finished || turnState.cancelled) return;
@@ -1773,7 +1864,14 @@
 
           // Extract current Markdown
           if (targetResp) {
-            let md = extractResponseMarkdown(targetResp);
+            const rawMd = extractResponseMarkdown(targetResp);
+            // Always refresh lastChangeAt on raw DOM growth so settleMs never fires
+            // prematurely while a trailing code block or table row is being held back.
+            if (rawMd && rawMd !== lastRawMd) {
+              lastRawMd = rawMd;
+              lastChangeAt = Date.now();
+            }
+            let md = rawMd;
             // While Gemini is still streaming, hold back incomplete trailing structures
             // whose closing syntax would break prefix matching on the next chunk:
             //   1) A still-growing trailing <code-block> (strip premature closing ```)
@@ -1799,35 +1897,7 @@
               }
             }
             if (md && md !== lastText) {
-              let delta = '';
-              if (md.startsWith(lastText)) {
-                delta = md.slice(lastText.length);
-              } else {
-                // Handle Angular streaming reflow (e.g. "多场景" retroactively wrapped into "**多场景应用**")
-                // Search near the previous plain-text offset (NOT lastIndexOf over the whole document!)
-                // so repeated phrases or closing code fences never skip intermediate paragraphs.
-                const plainLast = lastText.replace(/\*\*/g, '');
-                const tail = plainLast.slice(-16);
-                const plainMd = md.replace(/\*\*/g, '');
-                const searchFrom = Math.max(0, plainLast.length - 48);
-                const tailIdx = tail.length >= 2 ? plainMd.indexOf(tail, searchFrom) : -1;
-                if (tailIdx !== -1) {
-                  const plainAfter = plainMd.slice(tailIdx + tail.length);
-                  // Map back to raw md suffix of matching plain length
-                  let need = plainAfter.length;
-                  let cut = md.length;
-                  while (cut > 0 && need > 0) {
-                    cut--;
-                    if (md[cut] !== '*') need--;
-                  }
-                  delta = md.slice(cut);
-                } else {
-                  let p = 0;
-                  const maxP = Math.min(lastText.length, md.length);
-                  while (p < maxP && lastText.charCodeAt(p) === md.charCodeAt(p)) p++;
-                  delta = md.slice(p);
-                }
-              }
+              const delta = computeMarkdownDelta(lastText, md);
               lastText = md;
               lastChangeAt = Date.now();
               if (md) emitStage('generating');
@@ -1903,26 +1973,26 @@
         });
       }
 
-      // 7) Emit TURN_DONE (always do one final DOM read in case trailing chars rendered right at settle)
-      if (targetResp) {
+      // 7) Emit TURN_DONE (always do one final DOM read in case trailing chars or reflow rendered right at settle)
+      if (targetResp && !turnState.cancelled) {
         const freshMd = extractResponseMarkdown(targetResp);
-        if (freshMd && freshMd.length > lastText.length) {
-          if (freshMd.startsWith(lastText)) {
-            const extraDelta = freshMd.slice(lastText.length);
-            if (extraDelta) {
-              sendBridgeEvent({
-                type: 'STREAM_DELTA',
-                turnId: turnId,
-                delta: extraDelta,
-                fullText: freshMd
-              });
-            }
+        if (freshMd && freshMd !== lastText) {
+          const extraDelta = computeMarkdownDelta(lastText, freshMd);
+          if (extraDelta) {
+            sendBridgeEvent({
+              type: 'STREAM_DELTA',
+              turnId: turnId,
+              delta: extraDelta,
+              fullText: freshMd
+            });
           }
           lastText = freshMd;
         } else if (!lastText) {
           lastText = freshMd || normText(targetResp.innerText || '');
         }
       }
+      if (turnState.cancelled) return;
+      turnState.terminalEmitted = true;
       sendBridgeEvent({
         type: 'TURN_DONE',
         turnId: turnId,
@@ -1932,12 +2002,7 @@
       });
     } catch (err) {
       if (!turnState.cancelled) {
-        sendBridgeEvent({
-          type: 'TURN_ERROR',
-          turnId: turnId,
-          code: (err && err.code) || 'turn_error',
-          error: String(err && err.message || err)
-        });
+        turnState.emitError((err && err.code) || 'turn_error', String(err && err.message || err));
       }
     } finally {
       if (activeTurn === turnState) activeTurn = null;
@@ -1996,8 +2061,7 @@
         }
       }
       if (activeTurn) {
-        activeTurn.cancelled = true;
-        if (activeTurn.cleanup) activeTurn.cleanup();
+        activeTurn.cancel('Interrupted by user');
       }
       sendResponse({ ok: true, clickedStop: clicked });
       return false;

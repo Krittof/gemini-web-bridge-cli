@@ -180,7 +180,9 @@ class BridgeState:
     def __init__(self) -> None:
         self.token: str = load_or_create_token()
         self.config: Dict[str, Any] = load_config()
-        self.media_store = MediaStore(MEDIA_DIR)
+        media_host = str(self.config.get("host") or "127.0.0.1")
+        media_port = int(self.config.get("port") or 18765)
+        self.media_store = MediaStore(MEDIA_DIR, base_http_url=f"http://{media_host}:{media_port}")
         self.turn_lock = asyncio.Lock()
         self.extensions: Dict[str, ExtensionConnection] = {}
         self.companions: List[WebSocket] = []
@@ -668,8 +670,8 @@ async def execute_web_turn(
                         missing_tail = final_text[len(out_text_acc):]
                         out_text_acc = final_text
                         yield {"kind": "delta", "text": missing_tail}
-                    elif len(final_text) > len(out_text_acc) + 8:
-                        # Handle minor formatting reflow where final_text grew past out_text_acc
+                    elif final_text != out_text_acc and len(final_text) > len(out_text_acc):
+                        # Reconcile any formatting reflow where final_text grew past out_text_acc
                         p = 0
                         max_p = min(len(out_text_acc), len(final_text))
                         while p < max_p and out_text_acc[p] == final_text[p]:
