@@ -1,5 +1,10 @@
 """Core security, origin protection, and multi-profile isolation tests."""
 import asyncio
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -96,3 +101,23 @@ def test_failed_new_chat_stops_before_sending_prompt(monkeypatch):
     assert any("Failed to open new chat" in str(c) for c in chunks)
     assert sender.await_count == 1
     assert called_execute == []
+
+
+def test_cors_allow_origins_follow_startup_configured_port(tmp_path):
+    (tmp_path / "config.json").write_text(json.dumps({"port": 20000}), encoding="utf-8")
+    env = os.environ.copy()
+    env["GEMINI_BRIDGE_ROOT"] = str(tmp_path)
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
+    code = (
+        "from fastapi.testclient import TestClient\n"
+        "from bridge.server import app\n"
+        "c=TestClient(app)\n"
+        "for o in ('http://127.0.0.1:20000','http://127.0.0.1:18765'):\n"
+        "    r=c.get('/api/health', headers={'Origin':o})\n"
+        "    print(r.status_code, r.headers.get('access-control-allow-origin'))\n"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True
+    ).stdout
+    assert "200 http://127.0.0.1:20000" in out
+    assert "403 None" in out

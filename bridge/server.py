@@ -417,9 +417,13 @@ app = FastAPI(title="Gemini Web Local Bridge", version="1.0.0")
 
 # CORS alone does not stop a cross-origin web page from POSTing to localhost.
 # Restrict browser-originated control requests to this bridge's own Companion UI.
-def _trusted_companion_origin(origin: str) -> bool:
+def _companion_origins() -> List[str]:
     port = int(state.config.get("port") or 18765)
-    return origin in {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
+    return [f"http://127.0.0.1:{port}", f"http://localhost:{port}"]
+
+
+def _trusted_companion_origin(origin: str) -> bool:
+    return origin in _companion_origins()
 
 
 @app.middleware("http")
@@ -449,7 +453,7 @@ async def _start_periodic_usage_sync() -> None:
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://127.0.0.1:18765", "http://localhost:18765"],
+    allow_origins=_companion_origins(),
     allow_methods=["*"],
     allow_headers=["*"],
 )
