@@ -9,6 +9,7 @@ import logging
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import time
@@ -39,6 +40,7 @@ from bridge.features.updater import (
     is_extension_outdated,
     read_cached_update_status,
 )
+from bridge.i18n import get_language, t
 from bridge.protocols.openai_chat import (
     build_openai_chat_completion,
     build_openai_models_response,
@@ -1491,26 +1493,27 @@ async def stream_turn_chunks(
     # 3.6) /history (aliases /chats, /resume) — list or switch to a historical Gemini Web conversation
     if directive.command == "history":
         target_chat = directive.arg.strip()
+        lang = get_language(state.config)
         if not target_chat:
             try:
                 resp = await state.send_ext_request(ext, {"type": "LIST_CONVERSATIONS"}, timeout_s=15.0)
                 items = resp.get("items") or []
                 if not items:
                     yield build_gemini_chunk(
-                        "未在左侧边栏找到历史会话（请确认已登录 `https://gemini.google.com/app` 且至少有一条历史对话）。",
+                        t("srv.history.empty", lang=lang),
                         finish_reason="STOP",
                         model_version=model_alias,
                     )
                     return
-                lines = ["**Gemini 网页端最近历史会话：**\n"]
+                lines = [t("srv.history.list_header", lang=lang)]
                 for idx, it in enumerate(items, start=1):
-                    mark = " *(当前)*" if it.get("active") else ""
+                    mark = t("srv.history.current_mark", lang=lang) if it.get("active") else ""
                     title = str(it.get("title") or it.get("id") or "Untitled")
                     lines.append(f"{idx}. **{title}**{mark}")
-                lines.append("\n输入 `/history <序号>`（例如 `/history 2`）或 `/resume <关键词>` 即可切换并续接该历史会话。")
+                lines.append(t("srv.history.list_footer", lang=lang))
                 yield build_gemini_chunk("\n".join(lines), finish_reason="STOP", model_version=model_alias)
             except Exception as exc:
-                yield build_gemini_chunk(f"获取历史会话列表失败: `{exc}`", finish_reason="STOP", model_version=model_alias)
+                yield build_gemini_chunk(t("srv.history.list_err", lang=lang, exc=exc), finish_reason="STOP", model_version=model_alias)
             return
         else:
             try:
@@ -1526,18 +1529,18 @@ async def stream_turn_chunks(
                         ext.url = str(item["url"])
                     await state.broadcast_companion({"type": "STATE", "state": state.snapshot()})
                     yield build_gemini_chunk(
-                        f"已切换到历史会话：**{item.get('title') or target_chat}**\n\n接下来直接输入消息即可在该历史会话中继续对话。",
+                        t("srv.history.switched", lang=lang, title=item.get("title") or target_chat),
                         finish_reason="STOP",
                         model_version=model_alias,
                     )
                 else:
                     yield build_gemini_chunk(
-                        f"切换历史会话失败：{resp.get('error') or '未找到匹配会话'}",
+                        t("srv.history.switch_err", lang=lang, err=resp.get("error") or t("srv.history.not_found", lang=lang)),
                         finish_reason="STOP",
                         model_version=model_alias,
                     )
             except Exception as exc:
-                yield build_gemini_chunk(f"切换历史会话失败: `{exc}`", finish_reason="STOP", model_version=model_alias)
+                yield build_gemini_chunk(t("srv.history.switch_err", lang=lang, err=exc), finish_reason="STOP", model_version=model_alias)
             return
 
     # Serialize actual chat mutations / generations with turn_lock
@@ -2251,7 +2254,7 @@ async def api_reload_extension() -> JSONResponse:
                 "reconnected": False,
                 "old_version": old_version,
                 "new_version": "",
-                "error": f"扩展重载请求失败或超时: {exc}（可手动在 edge://extensions 点击刷新）",
+                "error": t("srv.ext.reload_timeout", lang=get_language(state.config), exc=exc),
             }
         )
     if not resp.get("ok"):
@@ -2294,7 +2297,7 @@ async def api_reload_extension() -> JSONResponse:
             "reconnected": False,
             "old_version": old_version,
             "new_version": "",
-            "error": "已触发扩展重载，但 10 秒内尚未检测到重连；请稍等数秒或检查扩展页。",
+            "error": t("srv.ext.reload_wait", lang=get_language(state.config)),
         }
     )
 
@@ -2419,6 +2422,26 @@ async def api_switch_profile(request: Request) -> JSONResponse:
                 launched = True
             except Exception as exc:
                 logger.warning("Failed to launch switch-profile.sh: %s", exc)
+    elif launch_browser and sys.platform.startswith("linux"):
+        switch_script = PROJECT_ROOT / "scripts" / "linux" / "switch-profile.sh"
+        if switch_script.exists():
+            try:
+                subprocess.Popen(
+                    [
+                        "bash",
+                        str(switch_script),
+                        "--profile",
+                        profile_id,
+                        "--skip-config-write",
+                    ],
+                    cwd=str(PROJECT_ROOT),
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+                launched = True
+            except Exception as exc:
+                logger.warning("Failed to launch switch-profile.sh: %s", exc)
     else:
         switch_script = PROJECT_ROOT / "scripts" / "Switch-Profile.ps1"
         if launch_browser and switch_script.exists():
@@ -2521,12 +2544,13 @@ def _find_macos_browser_pids(profile_dir: str) -> List[int]:
 def _control_macos_browser_visibility(profile_dir: str, action: str) -> Dict[str, Any]:
     """Hide/show/toggle dedicated Gemini browser windows on macOS via AppleScript (System Events)."""
     pids = _find_macos_browser_pids(profile_dir)
+    lang = get_language(state.config)
     if not pids:
         return {
             "ok": False,
             "windows": 0,
             "hidden": False,
-            "error": "未找到当前账号对应的专用 Gemini 浏览器进程。(No matching Gemini browser process found.)",
+            "error": t("srv.browser.no_proc", lang=lang),
         }
 
     pid_list_as = ", ".join(str(p) for p in pids)
@@ -2588,22 +2612,14 @@ return "PROCS=" & matchedProcs & ";COUNT=" & winCount & ";HIDDEN=" & hiddenNow
                 "ok": False,
                 "windows": 0,
                 "hidden": False,
-                "error": (
-                    "macOS 辅助功能权限未授权：请在「系统设置 -> 隐私与安全性 -> 辅助功能」"
-                    "中勾选当前终端（Terminal / iTerm2）或 Python 后重试。"
-                    " (macOS Accessibility permission required in System Settings -> Privacy & Security -> Accessibility.)"
-                ),
+                "error": t("srv.browser.mac_accessibility", lang=lang),
             }
         if any(tok in low_err for tok in ("-1743", "not authorized to send apple events", "not permitted")):
             return {
                 "ok": False,
                 "windows": 0,
                 "hidden": False,
-                "error": (
-                    "macOS 自动化权限未授权：请在「系统设置 -> 隐私与安全性 -> 自动化」"
-                    "中允许当前终端（Terminal / iTerm2）或 Python 控制 System Events 后重试。"
-                    " (macOS Automation permission required for System Events in System Settings -> Privacy & Security -> Automation.)"
-                ),
+                "error": t("srv.browser.mac_automation", lang=lang),
             }
         return {
             "ok": False,
@@ -2625,14 +2641,14 @@ return "PROCS=" & matchedProcs & ";COUNT=" & winCount & ";HIDDEN=" & hiddenNow
             "ok": False,
             "windows": 0,
             "hidden": False,
-            "error": "未在 System Events 中找到对应的专用浏览器图形进程。(No controllable GUI browser process found.)",
+            "error": t("srv.browser.mac_no_gui", lang=lang),
         }
     if win_count == 0:
         return {
             "ok": False,
             "windows": 0,
             "hidden": hidden,
-            "error": "专用浏览器进程正在运行，但当前没有可控制的可见窗口（可能仍在启动中或已关闭全部窗口）。(Browser process is running, but no controllable window was found.)",
+            "error": t("srv.browser.mac_no_window", lang=lang),
         }
     return {
         "ok": True,
@@ -2642,9 +2658,145 @@ return "PROCS=" & matchedProcs & ";COUNT=" & winCount & ";HIDDEN=" & hiddenNow
     }
 
 
+def _control_linux_browser_visibility(profile_dir: str, action: str) -> Dict[str, Any]:
+    """Hide/show/toggle dedicated Gemini browser windows on Linux (X11 via xdotool or wmctrl)."""
+    from bridge.mac_proc import list_macos_browser_pids
+
+    pids = list_macos_browser_pids(profile_dir=Path(profile_dir))
+    if not pids:
+        return {
+            "ok": False,
+            "windows": 0,
+            "hidden": False,
+            "error": "No matching Gemini browser process found for the active profile.",
+        }
+
+    wayland_display = os.environ.get("WAYLAND_DISPLAY", "").strip()
+    x_display = os.environ.get("DISPLAY", "").strip()
+    if wayland_display and not x_display:
+        return {
+            "ok": False,
+            "windows": 0,
+            "hidden": False,
+            "error": "Window visibility control is not supported on pure Wayland sessions without an X11 DISPLAY.",
+        }
+
+    xdotool_bin = shutil.which("xdotool")
+    wmctrl_bin = shutil.which("wmctrl")
+    if not xdotool_bin and not wmctrl_bin:
+        return {
+            "ok": False,
+            "windows": 0,
+            "hidden": False,
+            "error": "Neither xdotool nor wmctrl is installed. Install xdotool or wmctrl to control browser visibility on X11.",
+        }
+
+    if xdotool_bin:
+        wids: List[str] = []
+        seen: set[str] = set()
+        for pid in pids:
+            try:
+                proc = subprocess.run(
+                    [xdotool_bin, "search", "--pid", str(pid)],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                )
+            except Exception as exc:
+                return {"ok": False, "windows": 0, "hidden": False, "error": str(exc)}
+            for line in (proc.stdout or "").splitlines():
+                wid = line.strip()
+                if wid and wid not in seen:
+                    seen.add(wid)
+                    wids.append(wid)
+
+        if not wids:
+            return {
+                "ok": False,
+                "windows": 0,
+                "hidden": False,
+                "error": "Browser process is running, but no controllable X11 window was found.",
+            }
+
+        resolved_action = action
+        if action == "toggle":
+            xprop_bin = shutil.which("xprop")
+            is_hidden = False
+            if xprop_bin:
+                try:
+                    xp = subprocess.run(
+                        [xprop_bin, "-id", wids[0], "_NET_WM_STATE"],
+                        capture_output=True,
+                        text=True,
+                        timeout=3,
+                    )
+                    if "_NET_WM_STATE_HIDDEN" in (xp.stdout or ""):
+                        is_hidden = True
+                except Exception:
+                    pass
+            resolved_action = "show" if is_hidden else "hide"
+
+        for wid in wids:
+            try:
+                if resolved_action == "hide":
+                    subprocess.run([xdotool_bin, "windowminimize", wid], capture_output=True, text=True, timeout=5)
+                else:
+                    subprocess.run([xdotool_bin, "windowmap", wid], capture_output=True, text=True, timeout=5)
+                    subprocess.run([xdotool_bin, "windowactivate", wid], capture_output=True, text=True, timeout=5)
+            except Exception as exc:
+                return {"ok": False, "windows": 0, "hidden": False, "error": str(exc)}
+
+        return {
+            "ok": True,
+            "windows": len(wids),
+            "hidden": resolved_action == "hide",
+            "error": "",
+        }
+
+    # Fallback: wmctrl
+    assert wmctrl_bin is not None
+    try:
+        proc = subprocess.run([wmctrl_bin, "-lp"], capture_output=True, text=True, timeout=5)
+    except Exception as exc:
+        return {"ok": False, "windows": 0, "hidden": False, "error": str(exc)}
+
+    pid_set = set(pids)
+    wids = []
+    for line in (proc.stdout or "").splitlines():
+        parts = line.split()
+        if len(parts) >= 3 and parts[2].isdigit() and int(parts[2]) in pid_set:
+            wids.append(parts[0])
+
+    if not wids:
+        return {
+            "ok": False,
+            "windows": 0,
+            "hidden": False,
+            "error": "Browser process is running, but no controllable X11 window was found.",
+        }
+
+    resolved_action = "hide" if action == "toggle" else action
+    for wid in wids:
+        try:
+            if resolved_action == "hide":
+                subprocess.run([wmctrl_bin, "-i", "-r", wid, "-b", "add,hidden"], capture_output=True, text=True, timeout=5)
+            else:
+                subprocess.run([wmctrl_bin, "-i", "-r", wid, "-b", "remove,hidden"], capture_output=True, text=True, timeout=5)
+                subprocess.run([wmctrl_bin, "-i", "-a", wid], capture_output=True, text=True, timeout=5)
+        except Exception as exc:
+            return {"ok": False, "windows": 0, "hidden": False, "error": str(exc)}
+
+    return {
+        "ok": True,
+        "windows": len(wids),
+        "hidden": resolved_action == "hide",
+        "error": "",
+    }
+
+
 @app.post("/api/browser/visibility")
 async def api_browser_visibility(request: Request) -> JSONResponse:
-    """Hide or show the dedicated Gemini Engine browser window (Win32 on Windows, AppleScript on macOS)."""
+    """Hide or show the dedicated Gemini Engine browser window (Win32 on Windows, AppleScript on macOS, X11 on Linux)."""
     body = await request.json() if request.headers.get("content-length") else {}
     action = str(body.get("action") or "toggle").lower()
     if action not in {"hide", "show", "toggle"}:
@@ -2658,8 +2810,11 @@ async def api_browser_visibility(request: Request) -> JSONResponse:
     if sys.platform == "darwin":
         return JSONResponse(await asyncio.to_thread(_control_macos_browser_visibility, profile_dir, action))
 
+    if sys.platform.startswith("linux"):
+        return JSONResponse(await asyncio.to_thread(_control_linux_browser_visibility, profile_dir, action))
+
     if os.name != "nt":
-        return JSONResponse({"ok": False, "windows": 0, "hidden": False, "error": "Window visibility control is supported on Windows and macOS only."})
+        return JSONResponse({"ok": False, "windows": 0, "hidden": False, "error": "Window visibility control is supported on Windows, macOS, and Linux (X11) only."})
 
     # Find top-level windows belonging to msedge/chrome processes launched with this profile dir
     ps_code = f"""

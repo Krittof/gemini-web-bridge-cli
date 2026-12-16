@@ -468,7 +468,9 @@
 
     if (type === 'RELOAD_EXTENSION') {
       wsSend({ type: 'RELOAD_ACK', requestId: msg.requestId || null, ok: true });
-      setTimeout(function () { chrome.runtime.reload(); }, 150);
+      if (chrome.runtime && typeof chrome.runtime.reload === 'function') {
+        setTimeout(function () { chrome.runtime.reload(); }, 150);
+      }
       return;
     }
 
@@ -800,6 +802,7 @@
     const url = cfg.wsUrl + sep + 'token=' + encodeURIComponent(cfg.token) + '&profileId=' + encodeURIComponent(cfg.profileId || 'default');
 
     try {
+      log('Connecting to local bridge:', cfg.wsUrl, 'profile=', cfg.profileId);
       const sock = new WebSocket(url);
       ws = sock;
 
@@ -822,14 +825,16 @@
         handleBridgeCommand(msg);
       };
 
-      sock.onerror = function () {
+      sock.onerror = function (evt) {
         connecting = false;
+        warn('WebSocket error while connecting to', cfg.wsUrl, evt && evt.message ? evt.message : '');
       };
 
-      sock.onclose = function () {
+      sock.onclose = function (evt) {
         connecting = false;
         wsConnected = false;
         stopHeartbeat();
+        warn('WebSocket closed:', evt && evt.code, evt && evt.reason ? evt.reason : '');
         if (ws === sock) ws = null;
         scheduleReconnect();
       };
@@ -843,19 +848,23 @@
   // Keepalive alarm ensures SW wakes up and reconnects if browser ever suspends it
   function ensureKeepaliveAlarm() {
     try {
-      chrome.alarms.create(KEEPALIVE_ALARM, { periodInMinutes: 0.5 });
+      if (chrome.alarms && typeof chrome.alarms.create === 'function') {
+        chrome.alarms.create(KEEPALIVE_ALARM, { periodInMinutes: 0.5 });
+      }
     } catch (e) { /* ignore */ }
   }
 
-  chrome.alarms.onAlarm.addListener(function (alarm) {
-    if (alarm && alarm.name === KEEPALIVE_ALARM) {
-      if (!ws || ws.readyState !== WebSocket.OPEN) {
-        connect();
-      } else {
-        wsSend({ type: 'PING', ts: Date.now() });
+  if (chrome.alarms && chrome.alarms.onAlarm) {
+    chrome.alarms.onAlarm.addListener(function (alarm) {
+      if (alarm && alarm.name === KEEPALIVE_ALARM) {
+        if (!ws || ws.readyState !== WebSocket.OPEN) {
+          connect();
+        } else {
+          wsSend({ type: 'PING', ts: Date.now() });
+        }
       }
-    }
-  });
+    });
+  }
 
   // Relay messages from content script (bridge-dom.js) to local bridge WS
   chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
